@@ -124,6 +124,10 @@ export default defineConfig({
       host: true,
       port: devServerPort,
       strictPort: false,
+      // Same as Vite's default (localhost + IPs), but as an explicit array so
+      // __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS works, e.g. to preview the
+      // shadowbox.games migration dialog locally under a spoofed hostname.
+      allowedHosts: [],
       hmr: {
         overlay: false, // hide Replit overlay
         ...(isStackblitz && {

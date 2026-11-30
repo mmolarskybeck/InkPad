@@ -106,6 +106,13 @@ import {
 } from "@/lib/ink-project";
 import { normalizeInkProjectFilePath } from "@/lib/ink-project-paths";
 import type { SettingsTab } from "@/components/editor/settings-sheet";
+import { LegacyDomainBanner } from "@/components/editor/legacy-domain-banner";
+import {
+  isLegacyShadowboxHost,
+  shouldAutoShowMigrationNotice,
+  snoozeMigrationNotice,
+  suppressMigrationNotice,
+} from "@/lib/domain-migration";
 
 const LazyCodeMirrorEditor = lazy(() =>
   loadCodeMirrorEditor().then((module) => ({
@@ -137,19 +144,10 @@ const LazyDomainMigrationDialog = lazy(() =>
   })),
 );
 
-const MIGRATION_NOTICE_SESSION_KEY = "inkpad:migration-notice-dismissed";
+const IS_LEGACY_SHADOWBOX_HOST = isLegacyShadowboxHost();
 
 function shouldShowDomainMigrationDialog(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = window.location.hostname.toLowerCase();
-  if (host !== "shadowbox.games" && !host.endsWith(".shadowbox.games")) {
-    return false;
-  }
-  try {
-    return sessionStorage.getItem(MIGRATION_NOTICE_SESSION_KEY) !== "1";
-  } catch {
-    return true;
-  }
+  return IS_LEGACY_SHADOWBOX_HOST && shouldAutoShowMigrationNotice();
 }
 
 const PHONE_MEDIA_QUERY = "(max-width: 768px)";
@@ -1945,6 +1943,9 @@ export default function Editor() {
       className="flex h-dvh flex-col bg-editor-bg text-text-primary"
       style={mobileKeyboardInset > 0 ? { height: `calc(100dvh - ${mobileKeyboardInset}px)` } : undefined}
     >
+      {IS_LEGACY_SHADOWBOX_HOST && (
+        <LegacyDomainBanner onBackUp={() => setIsMigrationDialogOpen(true)} />
+      )}
       <TopMenu
         title={currentProject.name}
         knots={knots}
@@ -2042,23 +2043,19 @@ export default function Editor() {
             projects={recentFiles}
             onOpenChange={(open) => {
               setIsMigrationDialogOpen(open);
-              if (!open) {
-                try {
-                  sessionStorage.setItem(MIGRATION_NOTICE_SESSION_KEY, "1");
-                } catch {
-                  // sessionStorage unavailable
-                }
-              }
+              // Any close snoozes the auto-open for a day (no-op once suppressed).
+              if (!open) snoozeMigrationNotice();
             }}
             onOpenProjectManager={() => {
               setIsMigrationDialogOpen(false);
-              try {
-                sessionStorage.setItem(MIGRATION_NOTICE_SESSION_KEY, "1");
-              } catch {
-                // sessionStorage unavailable
-              }
+              snoozeMigrationNotice();
               setIsLocalSavesOpen(true);
             }}
+            onDontShowAgain={() => {
+              suppressMigrationNotice("dismissed");
+              setIsMigrationDialogOpen(false);
+            }}
+            onExported={() => suppressMigrationNotice("exported")}
           />
         )}
       </Suspense>
