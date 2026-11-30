@@ -8,13 +8,13 @@ InkPad is local-first and runs entirely in the browser. No installation or accou
 
 > InkPad is an independent project and is not affiliated with or endorsed by Inkle Studios.
 
-[Learn more here](https://shadowbox.games/inkpad)
+[Learn more here](https://moretta.dev/inkpad)
 
 ## Use InkPad
 
 Open the live web app:
 
-**[https://inkpad.shadowbox.games](https://inkpad.shadowbox.games/)**
+**[https://inkpad.moretta.dev](https://inkpad.moretta.dev/)**
 
 Start with the included sample story, write your own, or import an existing `.ink` file or `.inkpad` project bundle.
 

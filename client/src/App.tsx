@@ -8,7 +8,7 @@ import Editor from "@/pages/editor";
 import NotFound from "@/pages/not-found";
 import { FontSwitcher } from "@/components/font-switcher";
 import { AppErrorBoundary } from "@/components/app-error-boundary";
-import { AppAnalytics } from "@/components/app-analytics";
+import { AppAnalytics, isVercelHosted } from "@/components/app-analytics";
 import { sanitizeVercelSpeedInsightsEvent } from "@/lib/analytics";
 
 function Router() {
@@ -30,8 +30,10 @@ function App() {
             {/* <FontSwitcher /> Uncomment this to test different fonts locally */}
             <Router />
             <AppAnalytics />
-            {/* Performance-only telemetry; URL privacy is enforced in beforeSend. */}
-            <SpeedInsights beforeSend={sanitizeVercelSpeedInsightsEvent} />
+            {/* Performance-only telemetry on Vercel deployments; URL privacy is enforced in beforeSend. */}
+            {isVercelHosted() && (
+              <SpeedInsights beforeSend={sanitizeVercelSpeedInsightsEvent} />
+            )}
           </TooltipProvider>
         </SnippetLibraryProvider>
       </PreferencesProvider>

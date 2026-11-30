@@ -109,11 +109,11 @@ ${options.includesSource ? "<li><code>source.inkpad</code> — your editable pro
 <h2>Continue editing</h2>
 ${
   options.includesSource
-    ? `<p>Open <a href="https://inkpad.shadowbox.games">InkPad</a>, choose <strong>Open project</strong>, and pick <code>source.inkpad</code> from this folder. Export again when you're done to get a fresh <code>index.html</code>.</p>`
-    : `<p>This export doesn't include the editable project. Reopen your project in <a href="https://inkpad.shadowbox.games">InkPad</a> to keep writing, and export again to get a fresh <code>index.html</code>. To bundle the source next time, turn on <strong>Editable project source</strong> in the export dialog.</p>`
+    ? `<p>Open <a href="https://inkpad.moretta.dev">InkPad</a>, choose <strong>Open project</strong>, and pick <code>source.inkpad</code> from this folder. Export again when you're done to get a fresh <code>index.html</code>.</p>`
+    : `<p>This export doesn't include the editable project. Reopen your project in <a href="https://inkpad.moretta.dev">InkPad</a> to keep writing, and export again to get a fresh <code>index.html</code>. To bundle the source next time, turn on <strong>Editable project source</strong> in the export dialog.</p>`
 }
 
 <h2>Learn more</h2>
-<ul><li><a href="https://inkpad.shadowbox.games">Open InkPad</a></li><li><a href="https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md">Writing with Ink</a> — the official Ink language guide</li><li><a href="https://github.com/y-lohse/inkjs">inkjs</a> — the runtime that plays your story in the browser</li></ul>
+<ul><li><a href="https://inkpad.moretta.dev">Open InkPad</a></li><li><a href="https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md">Writing with Ink</a> — the official Ink language guide</li><li><a href="https://github.com/y-lohse/inkjs">inkjs</a> — the runtime that plays your story in the browser</li></ul>
 </main></body></html>`;
 }

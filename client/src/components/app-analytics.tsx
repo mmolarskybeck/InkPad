@@ -9,8 +9,38 @@ import {
 
 let hasTrackedAppLoad = false;
 
+const CF_BEACON_SCRIPT_ID = "inkpad-cf-web-analytics";
+const CF_BEACON_SRC = "https://static.cloudflareinsights.com/beacon.min.js";
+
+export function isVercelHosted(hostname?: string): boolean {
+  const host = (
+    hostname
+    ?? (typeof window !== "undefined" ? window.location.hostname : "")
+  ).toLowerCase();
+  return (
+    host === "shadowbox.games"
+    || host.endsWith(".shadowbox.games")
+    || host.endsWith(".vercel.app")
+  );
+}
+
+export function isMorettaHosted(hostname?: string): boolean {
+  const host = (
+    hostname
+    ?? (typeof window !== "undefined" ? window.location.hostname : "")
+  ).toLowerCase();
+  return host === "moretta.dev" || host.endsWith(".moretta.dev");
+}
+
+function getCloudflareAnalyticsToken(): string | null {
+  const token = (import.meta.env.VITE_CF_WEB_ANALYTICS_TOKEN as string | undefined)?.trim();
+  return token ? token : null;
+}
+
 export function AppAnalytics() {
   const [enabled, setEnabled] = useState(isAnalyticsEnabled);
+  const vercelHosted = isVercelHosted();
+  const morettaHosted = isMorettaHosted();
 
   useEffect(() => {
     const handleStorageChange = (event: StorageEvent) => {
@@ -33,12 +63,36 @@ export function AppAnalytics() {
   }, []);
 
   useEffect(() => {
-    if (!enabled || hasTrackedAppLoad) return;
+    if (!enabled || !vercelHosted || hasTrackedAppLoad) return;
     hasTrackedAppLoad = true;
     trackAppLoaded();
-  }, [enabled]);
+  }, [enabled, vercelHosted]);
 
-  if (!enabled) return null;
+  useEffect(() => {
+    if (!morettaHosted) return;
+    const token = getCloudflareAnalyticsToken();
+    const existing = document.getElementById(CF_BEACON_SCRIPT_ID);
+
+    if (!enabled || !token) {
+      existing?.remove();
+      return;
+    }
+
+    if (existing) return;
+
+    const script = document.createElement("script");
+    script.id = CF_BEACON_SCRIPT_ID;
+    script.defer = true;
+    script.src = CF_BEACON_SRC;
+    script.setAttribute("data-cf-beacon", JSON.stringify({ token }));
+    document.head.appendChild(script);
+
+    return () => {
+      script.remove();
+    };
+  }, [enabled, morettaHosted]);
+
+  if (!enabled || !vercelHosted) return null;
 
   return <Analytics beforeSend={sanitizeVercelAnalyticsEvent} />;
 }

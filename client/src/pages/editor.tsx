@@ -131,6 +131,27 @@ const LazyLocalSavesDialog = lazy(() =>
   })),
 );
 
+const LazyDomainMigrationDialog = lazy(() =>
+  import("@/components/editor/domain-migration-dialog").then((module) => ({
+    default: module.DomainMigrationDialog,
+  })),
+);
+
+const MIGRATION_NOTICE_SESSION_KEY = "inkpad:migration-notice-dismissed";
+
+function shouldShowDomainMigrationDialog(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  if (host !== "shadowbox.games" && !host.endsWith(".shadowbox.games")) {
+    return false;
+  }
+  try {
+    return sessionStorage.getItem(MIGRATION_NOTICE_SESSION_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
+
 const PHONE_MEDIA_QUERY = "(max-width: 768px)";
 
 // Snippet ids that map onto an existing analytics bucket; anything else
@@ -465,6 +486,7 @@ export default function Editor() {
   // tab layout shared with mobile. Cleared when the window narrows into true mobile.
   const [focusedPanel, setFocusedPanel] = useState<FocusedPanel>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isMigrationDialogOpen, setIsMigrationDialogOpen] = useState(shouldShowDomainMigrationDialog);
   // Session-only: the sheet reopens on the tab you last used.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("story");
   const [inlineRenameRequest, setInlineRenameRequest] = useState<{ fileId: string; key: number } | null>(null);
@@ -2011,6 +2033,32 @@ export default function Editor() {
             onDeleteFile={setDeleteTarget}
             onDeleteFiles={handleDeleteLocalFiles}
             onExport={exportInk}
+          />
+        )}
+
+        {isMigrationDialogOpen && (
+          <LazyDomainMigrationDialog
+            open={isMigrationDialogOpen}
+            projects={recentFiles}
+            onOpenChange={(open) => {
+              setIsMigrationDialogOpen(open);
+              if (!open) {
+                try {
+                  sessionStorage.setItem(MIGRATION_NOTICE_SESSION_KEY, "1");
+                } catch {
+                  // sessionStorage unavailable
+                }
+              }
+            }}
+            onOpenProjectManager={() => {
+              setIsMigrationDialogOpen(false);
+              try {
+                sessionStorage.setItem(MIGRATION_NOTICE_SESSION_KEY, "1");
+              } catch {
+                // sessionStorage unavailable
+              }
+              setIsLocalSavesOpen(true);
+            }}
           />
         )}
       </Suspense>

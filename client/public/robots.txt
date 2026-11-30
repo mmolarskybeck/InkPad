@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://inkpad.shadowbox.games/sitemap.xml
+Sitemap: https://inkpad.moretta.dev/sitemap.xml
