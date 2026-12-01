@@ -304,6 +304,17 @@ export function StoryPreview({
         </div>
       ) : null}
 
+      {hasErrors && runtimeState ? (
+        <div role="status" aria-live="polite" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-warning/40 bg-warning/10 px-3 py-2 text-[0.8125rem] leading-snug text-text-emphasis sm:px-4">
+          <span>Showing the last successful run. Fix errors and run again to preview your changes.</span>
+          {onViewProblems ? (
+            <Button type="button" variant="link" onClick={onViewProblems} className="h-auto shrink-0 p-0 text-[0.8125rem] font-medium text-accent-blue underline underline-offset-2">
+              Problems
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       <div
         ref={scrollRef}
         onScroll={handleScroll}

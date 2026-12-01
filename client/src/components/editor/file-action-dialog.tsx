@@ -23,8 +23,8 @@ interface FileActionDialogProps {
 
 const actionCopy = {
   "save-as": {
-    title: "Save As",
-    description: "Create a separate local file. The story title will stay unchanged.",
+    title: "Save a copy…",
+    description: "Create a separate copy in this browser. The story title will stay unchanged.",
     label: "New file name",
     confirm: "Save copy",
   },

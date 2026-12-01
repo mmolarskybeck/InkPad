@@ -5,7 +5,6 @@ import {
   type AutosaveChannel,
 } from '@/lib/autosave-leader';
 import { debounce } from "@/lib/debounce";
-import { simpleHash } from "@/lib/string-hash";
 
 export type SaveState = "dirty" | "saving" | "saved" | "error" | "disabled";
 
@@ -36,38 +35,32 @@ export function useAutosave(options: AutosaveOptions): AutosaveStatus {
     enabled = true,
   } = options;
 
-  const [saveState, setSaveState] = useState<SaveState>(enabled ? "saved" : "disabled");
+  // There is no persisted baseline until a write (or an explicit markSaved)
+  // confirms one. This matters for samples/imports/recovery content on mount.
+  const [saveState, setSaveState] = useState<SaveState>(enabled ? "dirty" : "disabled");
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const [isLeader, setIsLeader] = useState(
     () => typeof BroadcastChannel === "undefined"
   );
   
   // Refs for tracking state
-  const lastSavedHashRef = useRef<string>("");
-  const lastSavedFileNameRef = useRef<string>("");
+  const savedContentByFileRef = useRef(new Map<string, string>());
+  const desiredRef = useRef({ fileName, content });
+  desiredRef.current = { fileName, content };
+  const inFlightRef = useRef<Promise<boolean> | null>(null);
   const checkpointTimerRef = useRef<NodeJS.Timeout>();
   const isLeaderRef = useRef(isLeader);
   const tabIdRef = useRef(createAutosaveTabId());
   const isUnloadingRef = useRef(false);
-  const initializedRef = useRef(false);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   const updateLeadership = useCallback((nextIsLeader: boolean) => {
     isLeaderRef.current = nextIsLeader;
     setIsLeader(nextIsLeader);
   }, []);
-
-  // Initialize the hash on first render  
-  useEffect(() => {
-    if (!initializedRef.current && content !== undefined) {
-      lastSavedHashRef.current = simpleHash(content);
-      lastSavedFileNameRef.current = fileName;
-      initializedRef.current = true;
-      // If we have content that seems to be loaded from storage, mark it clean.
-      if (content.length > 0) {
-        setSaveState(enabled ? "saved" : "disabled");
-      }
-    }
-  }, [content, enabled, fileName]);
 
   // Initialize leadership and broadcast channel
   useEffect(() => {
@@ -89,40 +82,73 @@ export function useAutosave(options: AutosaveOptions): AutosaveStatus {
   }, [fileName, updateLeadership]);
 
   // Perform the actual save operation
-  const performSave = useCallback(async (forceWrite = false): Promise<boolean> => {
-    if (!enabled) return false;
-    const currentHash = simpleHash(content);
-    const savedFileName = lastSavedFileNameRef.current;
-    
-    // Skip if content hasn't changed (unless forced)
-    if (!forceWrite && currentHash === lastSavedHashRef.current && fileName === savedFileName) {
+  const performSave = useCallback(async (forceWrite = false, allowFollower = forceWrite): Promise<boolean> => {
+    if (!enabledRef.current || (!allowFollower && !isLeaderRef.current)) return false;
+    if (inFlightRef.current) {
+      const priorResult = await inFlightRef.current;
+      if (!priorResult) return false;
+      // An edit or file switch may have happened while the old write was in
+      // flight. Drain the latest desired snapshot before reporting success.
+      const desired = desiredRef.current;
+      if (savedContentByFileRef.current.get(desired.fileName) !== desired.content) {
+        return performSave(false, allowFollower);
+      }
+      return true;
+    }
+
+    const desired = desiredRef.current;
+    const persistedContent = savedContentByFileRef.current.get(desired.fileName);
+    if (!forceWrite && persistedContent === desired.content) {
       setSaveState("saved");
       return true;
     }
 
     setSaveState("saving");
-    
+    let writeSucceeded = false;
+    const write = (async (): Promise<boolean> => {
+      try {
+        await onSaveRef.current(desired.fileName, desired.content);
+        writeSucceeded = true;
+        savedContentByFileRef.current.set(desired.fileName, desired.content);
+        setLastSavedAt(Date.now());
+        const latest = desiredRef.current;
+        if (!enabledRef.current) {
+          setSaveState("disabled");
+        } else if (savedContentByFileRef.current.get(latest.fileName) === latest.content) {
+          setSaveState("saved");
+        } else {
+          // Serialize a corrective write after the older write. This also
+          // handles reverting to the previous content while a write is pending.
+          setSaveState("dirty");
+        }
+        return true;
+      } catch (error) {
+        console.error('❌ Autosave failed:', error);
+        setSaveState(enabledRef.current ? "error" : "disabled");
+        return false;
+      }
+    })();
+    inFlightRef.current = write;
     try {
-      await onSave(fileName, content);
-      // Important: Update the hash AFTER successful save
-      lastSavedHashRef.current = currentHash;
-      lastSavedFileNameRef.current = fileName;
-      const now = Date.now();
-      setLastSavedAt(now);
-      setSaveState("saved");
-      return true;
-    } catch (error) {
-      console.error('❌ Autosave failed:', error);
-      setSaveState("error");
-      return false;
+      return await write;
+    } finally {
+      if (inFlightRef.current === write) {
+        inFlightRef.current = null;
+        const latest = desiredRef.current;
+        if (writeSucceeded && enabledRef.current && savedContentByFileRef.current.get(latest.fileName) !== latest.content && (isLeaderRef.current || allowFollower)) {
+          return await performSaveRef.current(false, allowFollower);
+        }
+      }
     }
-  }, [content, enabled, fileName, onSave]);
+  }, []);
 
   const performSaveRef = useRef(performSave);
   useEffect(() => { performSaveRef.current = performSave; }, [performSave]);
 
   const debouncedSave = useMemo(
-    () => debounce(() => performSaveRef.current(), debounceMs),
+    () => debounce(() => {
+      if (isLeaderRef.current) void performSaveRef.current();
+    }, debounceMs),
     [debounceMs]
   );
 
@@ -132,14 +158,16 @@ export function useAutosave(options: AutosaveOptions): AutosaveStatus {
   }, [performSave]);
 
   const markSaved = useCallback((savedFileName: string, savedContent: string) => {
-    lastSavedHashRef.current = simpleHash(savedContent);
-    lastSavedFileNameRef.current = savedFileName;
+    savedContentByFileRef.current.set(savedFileName, savedContent);
     setLastSavedAt(Date.now());
-    setSaveState("saved");
+    const current = desiredRef.current;
+    setSaveState(!enabledRef.current ? "disabled" : current.fileName === savedFileName && current.content === savedContent
+      ? inFlightRef.current ? "saving" : "saved"
+      : "dirty");
   }, []);
 
   const scheduleSave = useCallback(() => {
-    if (!enabled) return;
+    if (!enabledRef.current) { setSaveState("disabled"); return; }
     setSaveState("dirty");
 
     if (!isLeaderRef.current) return;
@@ -158,21 +186,20 @@ export function useAutosave(options: AutosaveOptions): AutosaveStatus {
 
   // Schedule save when content changes
   useEffect(() => {
+    if (!enabled) {
+      debouncedSave.cancel();
+      setSaveState("disabled");
+      return;
+    }
     if (!fileName || content === undefined) return;
     
-    const currentHash = simpleHash(content);
-    
-    if (!initializedRef.current) return;
-
-    const matchesSavedContent =
-      currentHash === lastSavedHashRef.current &&
-      fileName === lastSavedFileNameRef.current;
+    const matchesSavedContent = savedContentByFileRef.current.get(fileName) === content;
 
     if (!matchesSavedContent) {
       scheduleSave();
     } else {
       debouncedSave.cancel();
-      setSaveState(enabled ? "saved" : "disabled");
+      setSaveState(!enabled ? "disabled" : inFlightRef.current ? "saving" : "saved");
     }
   }, [content, debouncedSave, enabled, fileName, scheduleSave]);
 
@@ -181,8 +208,7 @@ export function useAutosave(options: AutosaveOptions): AutosaveStatus {
     if (!isLeader || !fileName) return;
 
     checkpointTimerRef.current = setInterval(() => {
-      const currentHash = simpleHash(content);
-      if (currentHash !== lastSavedHashRef.current) {
+      if (savedContentByFileRef.current.get(fileName) !== content) {
         performSave();
       }
     }, checkpointMs);

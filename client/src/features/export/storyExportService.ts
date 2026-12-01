@@ -70,7 +70,7 @@ export async function exportCompiledJson(
   );
 }
 
-export async function exportStoryHtml(options: StoryExportOptions): Promise<void> {
+export async function exportStoryHtml(options: StoryExportOptions): Promise<{ filename: string; includedFiles: string[] }> {
   const result = await compileForExport(options);
   const [{ buildStoryHtml }, { createStoryZip }] = await Promise.all([
     import("./htmlTemplate"),
@@ -120,4 +120,11 @@ export async function exportStoryHtml(options: StoryExportOptions): Promise<void
   );
 
   downloadBlob(zipBlob, filename);
+  return {
+    filename,
+    includedFiles: [
+      ...(htmlOptions.includeReadme ? ["README.html"] : []),
+      ...(sourceBundle ? ["source.inkpad"] : []),
+    ],
+  };
 }

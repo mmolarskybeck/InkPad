@@ -26,6 +26,10 @@ export interface HtmlExportRequest extends HtmlExportOptions {
   rememberChoices: boolean;
 }
 
+export type StoryHtmlExportResult =
+  | { ok: true; filename: string; includedFiles: string[] }
+  | { ok: false; message: string; error: unknown };
+
 export const DEFAULT_HTML_EXPORT_APPEARANCE = {
   theme: "light",
   font: "serif",

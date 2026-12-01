@@ -641,6 +641,32 @@
   line-height: 1.45;
 }
 
+/* Save feedback uses a fixed-width, CSS-only ellipsis so status changes never
+   shift the story title or toolbar actions. */
+.save-status-ellipsis {
+  display: inline-block;
+  width: 1.25em;
+  text-align: left;
+}
+
+.save-status-ellipsis::after {
+  content: "...";
+  animation: save-status-ellipsis 1.2s steps(1, end) infinite;
+}
+
+@keyframes save-status-ellipsis {
+  0%, 33% { content: "."; }
+  34%, 66% { content: ".."; }
+  67%, 100% { content: "..."; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .save-status-ellipsis::after {
+    animation: none;
+    content: "...";
+  }
+}
+
 /* Semantic status is carried by the icon glyph (check vs. cross) and by
    color; the toast surface itself stays neutral. */
 .app-toaster [data-sonner-toast][data-type="success"] [data-icon] { color: var(--success); }

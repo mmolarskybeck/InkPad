@@ -2,6 +2,33 @@
 
 This is the working implementation checklist. It favors small, testable slices and keeps InkPad local-first, static, and usable without an account.
 
+## Current priorities: Clankerview playthrough follow-up (2026-11-30)
+
+Based on Tobias's supplied live-playthrough transcript and review of the current code. The P1 fixes are implemented and verified locally; syntax guidance and quick-fix discoverability remain next. Preserve the fast, account-free writing and playtesting flow.
+
+### P1: Saving confidence and accurate feedback
+
+- [x] **Make browser saving visible.** Show “Saving…” with a subtle repeating ellipsis while autosave is pending or writing, a brief saved confirmation after persistence, then a compact checkmark. Keep the ellipsis static for reduced-motion preferences. Keep failure and disabled labels visible. Clicking the status opens the browser-storage explanation (follow-up design direction, 2026-11-30). Explain that stories stay in this browser/profile, clearing site data can remove them, and exporting creates a portable backup. Keep the status understandable on narrow screens and to assistive technology.
+- [x] **Clarify Save versus download.** Explain that Save writes to browser storage. Replace Save As's “Create a separate local file” description with “Create a separate copy in this browser”; consider “Save a copy…” as the action label. Make clear that Export downloads files.
+- [x] **Verify that “saved” means persisted.** Audit fresh samples, imported stories, recovery drafts, and failed writes before displaying “Autosaved.” The autosave hook currently initializes a clean baseline without confirming a write. Coordinate with Phase 6's save-in-flight protection so an older write cannot mark newer edits saved.
+- [x] **Confirm export initiation and keep failures actionable.** Show “Download started: story.zip” using the actual filename, plus “Unzip and open index.html to play.” Mention README.html and source.inkpad only when included. Announce feedback accessibly. Do not claim the browser has finished writing the download.
+- [x] **Propagate export failure to the dialog.** The export hook currently catches errors without returning a failure result, while the dialog closes after its callback resolves. Keep options and the dialog available on failure, show an actionable error, and allow retry; show success feedback only after ZIP generation and download initiation succeed.
+- [x] **Label stale previews visibly.** When errors prevent a new run, show “Showing the last successful run. Fix errors and run again to preview your changes.” directly above the retained preview, with a Problems link. The current explanation is in a tooltip; verify both transcript and scene modes and compact layouts.
+- [x] **Verify the exported artifact end to end.** Generate a playable ZIP, extract it, and play through index.html offline, including choices and restart. Check optional README/source contents. The reviewer could not inspect the ZIP; this is a verification gap, not evidence of a broken export.
+
+Verified with the unit suite and `node scripts/verify-playable-export.mjs`: initial persistence, save races and retry, export failure/retry, optional ZIP contents, offline choices/restart, and a retained-preview warning after errors. Save-status layout received layout, typography, and polish passes. The status opens a Save & backup panel with working project-backup and project-management actions; title visibility while typing and panel sizing/contrast were verified in dark, light, and high-contrast themes.
+
+### P2: Error recovery and startup clarity
+
+- [ ] **Explain choices placed inline with prose.** Reproduce `The door creaks open. + [Go inside] -> inside`; add a contextual “Choices must start on their own line” hint and corrected example while preserving the compiler message and exact location. Check both reported diagnostics rather than matching only one message.
+- [ ] **Expose existing missing-target fixes through Problems.** Create-knot quick fixes already exist in the editor. Make relevant actions discoverable from the Problems workflow, building on Phase 3's mobile quick-fix sheet / Problems-panel fix buttons. Offer knot creation only for valid targets; creating a knot alone does not repair an inline choice.
+- [ ] **Investigate misleading startup empty states.** Reproduce in a fresh browser/profile with slow loading. Distinguish editor loading and pending story analysis from genuine “No knots yet” / “No variables declared” states; preserve intentional blank-project states. The transcript both describes an initial sample and reports an empty first screen, so the underlying cause remains unconfirmed.
+
+### P3: Snippet help and offline appearance
+
+- [ ] **Make snippet explanations easier to find.** Show a short description and code example for the selected item, usable with keyboard and pointer navigation. Reuse existing snippet descriptions where possible; the current palette already has description text in its selection footer.
+- [ ] **Clarify offline font behavior.** Explain that the story and Ink runtime are embedded and playback works offline with system-font fallbacks. External fonts affect typography, not core playback. Decide whether preserving the selected typography offline warrants bundling fonts; treat this as an optional enhancement after the trust fixes.
+
 ## Completed foundation
 
 - [x] Split editor orchestration into focused hooks and workspace components
@@ -127,8 +154,8 @@ This is the working implementation checklist. It favors small, testable slices a
 
 - [ ] Consolidate lifecycle flush handling without removing crash recovery
 - [ ] Define project-level autosave and snapshot keys
-- [ ] Add save-in-flight protection so older writes cannot mark newer content saved
-- [ ] Add tests for editing during an active save
+- [x] Add save-in-flight protection so older writes cannot mark newer content saved
+- [x] Add tests for editing during an active save
 - [ ] Add tests for file/project switching with pending recovery writes
 - [ ] Decide the multi-tab policy explicitly:
   - [ ] enforce actual read-only behavior for non-leader tabs, or

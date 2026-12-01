@@ -1598,13 +1598,15 @@ export default function Editor() {
       rememberChoices,
       ...htmlExport
     } = request;
-    await exportHtml(htmlExport);
+    const result = await exportHtml(htmlExport);
+    if (!result.ok) return result;
     if (rememberChoices) {
       await handleProjectSettingsChange({
         htmlExport,
         storyTypeface: htmlExport.font,
       });
     }
+    return result;
   }, [exportHtml, handleProjectSettingsChange]);
 
   const projectSymbolTables = useMemo(() => (

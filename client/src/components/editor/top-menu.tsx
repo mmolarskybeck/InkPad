@@ -1,9 +1,10 @@
-import { forwardRef, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { forwardRef, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Sheet,
   SheetClose,
@@ -24,7 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/kbd";
 import { toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
-import { Archive, ChevronDown, Download, Loader2, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, SaveAll, Play, Settings, Clock, Menu, type LucideIcon } from "lucide-react";
+import { Archive, CheckCircle2, CircleAlert, CirclePause, ChevronDown, Download, Loader2, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, SaveAll, Play, Settings, Clock, Menu, type LucideIcon } from "lucide-react";
 import type { ShortcutKey } from "@/lib/keyboard-shortcuts";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { StoryExportMenu } from "./story-export-menu";
@@ -35,6 +36,7 @@ import type {
   HtmlExportOptions,
   HtmlExportRequest,
   HtmlExportTheme,
+  StoryHtmlExportResult,
 } from "@/features/export/html-export-options";
 import type { StoryMetadata, ThemeName } from "@/lib/tag-interpreter";
 
@@ -165,7 +167,7 @@ interface TopMenuProps {
   onExportJson: () => void | Promise<void>;
   resolvedTheme: ThemeName;
   resolvedFromSystem: boolean;
-  onExportHtml: (request: HtmlExportRequest) => void | Promise<void>;
+  onExportHtml: (request: HtmlExportRequest) => StoryHtmlExportResult | Promise<StoryHtmlExportResult>;
   onSetFileTheme: (theme: HtmlExportTheme) => void;
   onStoryTypefaceChange: (font: HtmlExportFont) => void;
   isExporting?: boolean;
@@ -211,29 +213,66 @@ export function TopMenu({
   const [isMobileExportOpen, setIsMobileExportOpen] = useState(false);
   const [isMobileOpenOpen, setIsMobileOpenOpen] = useState(false);
   const [isHtmlExportOpen, setIsHtmlExportOpen] = useState(false);
+  const [isSaveDetailsOpen, setIsSaveDetailsOpen] = useState(false);
+  const skipSaveDetailsFocusRestoreRef = useRef(false);
   // Three toolbar tiers: labels (>=1120px), icon-only (md..1120px), and the
   // Run + hamburger sheet below md.
   const hasDesktopToolbar = useMediaQuery("(min-width: 768px)");
   const hasToolbarLabels = useMediaQuery("(min-width: 1120px)");
   const hasRunLabel = useMediaQuery("(min-width: 900px)");
+  const showSaveLabels = useMediaQuery("(min-width: 1280px)");
   const toolbarVariant: ToolbarVariant = hasToolbarLabels ? "labels" : "icons";
   const showLabels = toolbarVariant === "labels";
   const showRunLabel = hasToolbarLabels || hasRunLabel;
   // "New ink file" hands focus to the inline rename in the files pane; skip the menu's focus restore.
   const skipNewMenuFocusRestoreRef = useRef(false);
 
-  // One dot next to the title; the label lives in a tooltip. Green when saved.
+  // Keep current state visible; reduce the stable saved state to a check after confirmation.
   const getSaveStatus = () => {
     switch (saveState) {
-      case "dirty":    return { label: "Unsaved changes", dot: "bg-warning" };
-      case "saving":   return { label: "Saving\u2026", dot: null };
-      case "error":    return { label: "Save failed", dot: "bg-error" };
-      case "disabled": return { label: "Autosave disabled", dot: "bg-warning opacity-70" };
-      default:         return { label: "Saved", dot: "bg-success" };
+      case "dirty":    return { label: "Saving…", announcement: "Saving changes", kind: "dirty" as const };
+      case "saving":   return { label: "Saving…", announcement: "Saving changes", kind: "saving" as const };
+      case "error":    return { label: "Save failed", announcement: "Save failed", kind: "error" as const };
+      case "disabled": return { label: "Autosave disabled", compactLabel: "Autosave off", announcement: "Autosave disabled", kind: "disabled" as const };
+      default:         return { label: "Saved", announcement: "Autosaved in this browser", kind: "saved" as const };
     }
   };
 
   const saveStatus = getSaveStatus();
+  const exportsProjectBackup = hasMultipleFiles && Boolean(onExportProject);
+  const backupActionLabel = exportsProjectBackup ? "Back up this project" : "Back up this story";
+  const backupDescription = exportsProjectBackup
+    ? "Download your .inkpad file to back up this project and reopen it in InkPad anytime."
+    : "Download your .ink file to back up this story and open it in any Ink editor.";
+  const [showSavedConfirmation, setShowSavedConfirmation] = useState(true);
+
+  useEffect(() => {
+    if (saveState !== "saved") {
+      setShowSavedConfirmation(true);
+      return;
+    }
+
+    setShowSavedConfirmation(true);
+    const timeout = window.setTimeout(() => setShowSavedConfirmation(false), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [saveState]);
+
+  const handleExportBackup = () => {
+    setIsSaveDetailsOpen(false);
+    window.setTimeout(() => {
+      if (exportsProjectBackup && onExportProject) {
+        void onExportProject();
+      } else {
+        void onExportInk();
+      }
+    }, 0);
+  };
+
+  const handleManageSavedProjects = () => {
+    skipSaveDetailsFocusRestoreRef.current = true;
+    setIsSaveDetailsOpen(false);
+    window.setTimeout(onManageSaves, 0);
+  };
 
   const hasKnots = knots.length > 0;
 
@@ -389,30 +428,74 @@ export function TopMenu({
           </span>
         </div>
         
-        <div className="flex min-w-0 flex-1 items-center border-l border-border-color pl-2 md:w-[210px] md:flex-none md:pl-2.5">
-          <EditableTitle 
-            title={title}
-            onTitleChange={onTitleChange}
-            className="w-fit min-w-0"
-          />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                className="flex shrink-0 items-center rounded-full p-1"
-                tabIndex={0}
-                role="status"
-                aria-live="polite"
-                aria-label={saveStatus.label}
+        <div className="flex min-w-0 flex-1 items-center gap-1 border-l border-border-color pl-2 md:w-[210px] md:flex-none md:pl-2.5 min-[1280px]:w-[360px]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <EditableTitle
+              title={title}
+              onTitleChange={onTitleChange}
+              className="h-8 min-w-0 flex-initial px-1"
+            />
+            <span role="status" aria-live="polite" className="sr-only">{saveStatus.announcement}</span>
+            <Popover open={isSaveDetailsOpen} onOpenChange={setIsSaveDetailsOpen}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`${saveStatus.announcement}. Storage and export details`}
+                      className="flex h-9 shrink-0 items-center gap-1 rounded-sm px-1 text-left text-text-secondary hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+                    >
+                      {saveStatus.kind === "saving" && !showSaveLabels ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none text-text-secondary" aria-hidden="true" /> : null}
+                      {saveStatus.kind === "saved" ? <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" /> : null}
+                      {saveStatus.kind === "dirty" ? <Clock className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" /> : null}
+                      {saveStatus.kind === "saving" && showSaveLabels ? <Clock className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" /> : null}
+                      {saveStatus.kind === "error" ? <CircleAlert className="h-3.5 w-3.5 shrink-0 text-error" aria-hidden="true" /> : null}
+                      {saveStatus.kind === "disabled" ? <CirclePause className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" /> : null}
+                      {(saveStatus.kind === "saved" && showSavedConfirmation)
+                        || saveStatus.kind === "error"
+                        || saveStatus.kind === "disabled"
+                        || (showSaveLabels && (saveStatus.kind === "dirty" || saveStatus.kind === "saving")) ? (
+                        <span className="whitespace-nowrap text-[0.6875rem] font-medium leading-tight md:text-xs">
+                          {saveStatus.kind === "dirty" || saveStatus.kind === "saving"
+                            ? <>Saving<span className="save-status-ellipsis" aria-hidden="true" /></>
+                            : saveStatus.kind === "saved" ? "Saved" : saveStatus.kind === "disabled" && !showSaveLabels ? saveStatus.compactLabel : saveStatus.label}
+                        </span>
+                      ) : null}
+                    </button>
+                  </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{saveStatus.announcement}. Open for storage and export details.</TooltipContent>
+              </Tooltip>
+              <PopoverContent
+                side="bottom"
+                align="start"
+                sideOffset={8}
+                collisionPadding={12}
+                aria-labelledby="save-storage-details-title"
+                onCloseAutoFocus={(event) => {
+                  if (skipSaveDetailsFocusRestoreRef.current) {
+                    event.preventDefault();
+                    skipSaveDetailsFocusRestoreRef.current = false;
+                  }
+                }}
+                className="w-[min(20rem,calc(100vw-2rem))] space-y-3 p-3 text-left text-sm leading-relaxed text-text-primary"
               >
-                {saveStatus.dot ? (
-                  <span className={`block h-2 w-2 rounded-full transition-colors duration-200 ${saveStatus.dot}`} aria-hidden="true" />
-                ) : (
-                  <Loader2 className="h-3 w-3 animate-spin text-text-secondary" aria-hidden="true" />
-                )}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{saveStatus.label}</TooltipContent>
-          </Tooltip>
+                <h2 id="save-storage-details-title" className="text-[0.875rem] font-semibold leading-tight text-text-emphasis">Save &amp; backup</h2>
+                <p>InkPad saves your projects locally in this browser profile. Clearing site data can remove them.</p>
+                <div className="space-y-2 border-t border-border-color pt-3">
+                  <p>{backupDescription}</p>
+                  <Button type="button" onClick={handleExportBackup} disabled={isExporting} className="h-9 w-full justify-start text-sm font-medium">
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    {isExporting ? "Preparing…" : backupActionLabel}
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={handleManageSavedProjects} className="h-9 w-full justify-start text-sm font-medium">
+                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                    Manage projects
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          </div>
         </div>
         
         {hasDesktopToolbar && (
@@ -444,7 +527,7 @@ export function TopMenu({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onSaveAs} className="cursor-pointer">
                 <SaveAll className="h-4 w-4" />
-                Save As...
+                Save a copy…
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -684,7 +767,7 @@ export function TopMenu({
                 <SheetClose asChild>
                   <Button variant="ghost" onClick={onSaveAs} className="justify-start gap-2">
                     <SaveAll className="h-4 w-4" />
-                    Save As...
+                    Save a copy…
                   </Button>
                 </SheetClose>
                 <SheetClose asChild>

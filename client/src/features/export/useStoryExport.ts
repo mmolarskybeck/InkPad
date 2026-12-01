@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { CompileInkSource } from "./storyExportService";
-import type { HtmlExportOptions } from "./html-export-options";
+import type { HtmlExportOptions, StoryHtmlExportResult } from "./html-export-options";
 import type { InkCompileInput } from "@/types/worker-messages";
 import { trackExportClicked } from "@/lib/analytics";
 
@@ -60,13 +60,13 @@ export function useStoryExport({
     }
   }, [compileStory, filename, getCompileInput, getSource, onError, title]);
 
-  const exportHtml = useCallback(async (htmlOptions: HtmlExportOptions) => {
+  const exportHtml = useCallback(async (htmlOptions: HtmlExportOptions): Promise<StoryHtmlExportResult> => {
     const source = getSource();
     trackExportClicked({ format: "html", storyText: source });
     setIsExporting(true);
     try {
       const { exportStoryHtml } = await import("./storyExportService");
-      await exportStoryHtml({
+      const exported = await exportStoryHtml({
         source: getCompileInput?.() ?? source,
         title,
         author,
@@ -75,8 +75,14 @@ export function useStoryExport({
         compileStory,
         createSourceBundle,
       });
+      return { ok: true, ...exported };
     } catch (error) {
       onError?.("Failed to export HTML", error);
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : "Unknown error",
+        error,
+      };
     } finally {
       setIsExporting(false);
     }

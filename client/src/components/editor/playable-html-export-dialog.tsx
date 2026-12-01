@@ -24,10 +24,12 @@ import {
   type HtmlExportOptions,
   type HtmlExportRequest,
   type HtmlExportTheme,
+  type StoryHtmlExportResult,
 } from "@/features/export/html-export-options";
 import type { StoryMetadata, ThemeName } from "@/lib/tag-interpreter";
 import { replaceFilenameExtension } from "@/lib/filename-utils";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 
 function capTheme(theme: ThemeName): string {
   if (theme === "high-contrast") return "High contrast";
@@ -103,7 +105,7 @@ interface PlayableHtmlExportDialogProps {
   filename: string;
   isExporting?: boolean;
   onOpenChange: (open: boolean) => void;
-  onExport: (request: HtmlExportRequest) => void | Promise<void>;
+  onExport: (request: HtmlExportRequest) => StoryHtmlExportResult | Promise<StoryHtmlExportResult>;
   onSetFileTheme: (theme: HtmlExportTheme) => void;
   onStoryTypefaceChange: (font: HtmlExportFont) => void;
 }
@@ -128,6 +130,7 @@ export function PlayableHtmlExportDialog({
     ...DEFAULT_HTML_EXPORT_APPEARANCE,
   }));
   const [rememberChoices, setRememberChoices] = useState(true);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [localFileTheme, setLocalFileTheme] = useState<ThemeName | null>(metadata.theme);
   const wasOpenRef = useRef(false);
   const defaultThemeRef = useRef<ThemeName>(metadata.theme ?? resolvedTheme);
@@ -159,11 +162,25 @@ export function PlayableHtmlExportDialog({
 
   const handleExport = async () => {
     if (isExporting) return;
-    await onExport({
-      ...options,
-      title: options.title.trim() || "Untitled Story",
-      author: options.author.trim(),
-      rememberChoices,
+    setExportError(null);
+    let result: StoryHtmlExportResult;
+    try {
+      result = await onExport({
+        ...options,
+        title: options.title.trim() || "Untitled Story",
+        author: options.author.trim(),
+        rememberChoices,
+      });
+    } catch (error) {
+      setExportError(`Could not create the ZIP: ${error instanceof Error ? error.message : "An unexpected error occurred."} Check the story and available browser storage, then try again.`);
+      return;
+    }
+    if (!result.ok) {
+      setExportError(`Could not create the ZIP: ${result.message || "An unexpected error occurred."} Check the story and available browser storage, then try again.`);
+      return;
+    }
+    toast.success(`Download started: ${result.filename}`, {
+      description: `Unzip and open index.html to play.${result.includedFiles.length ? ` Included: ${result.includedFiles.join(", ")}.` : ""}`,
     });
     onOpenChange(false);
   };
@@ -236,6 +253,11 @@ export function PlayableHtmlExportDialog({
           }}
         >
           <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+            {exportError && (
+              <p role="alert" className="rounded-md border border-error/50 bg-error/10 px-3 py-2 text-[0.8125rem] leading-5 text-text-emphasis">
+                {exportError}
+              </p>
+            )}
             <Section title="Details">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="flex flex-col gap-1.5">
@@ -337,7 +359,7 @@ export function PlayableHtmlExportDialog({
                   </button>
                 )}
                 <Hint id="html-export-font-hint">
-                  Typeface is shared with Settings. Fonts load from the web when the page opens.
+                  Typeface is shared with Settings. Playback works offline with system-font fallbacks; external fonts only change its appearance.
                 </Hint>
               </div>
             </Section>

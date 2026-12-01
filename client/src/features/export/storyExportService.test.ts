@@ -61,7 +61,7 @@ describe("story export filenames", () => {
   });
 
   it("keeps the file name for web export even when source metadata changes the title", async () => {
-    await exportStoryHtml({
+    const result = await exportStoryHtml({
       source: "Opening",
       title: "Stored Story Title",
       filename: "My File Name.ink",
@@ -82,6 +82,7 @@ describe("story export filenames", () => {
     });
 
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), "My File Name.zip");
+    expect(result).toEqual({ filename: "My File Name.zip", includedFiles: [] });
     expect(buildStoryHtml).toHaveBeenCalledWith("{}", expect.objectContaining({
       title: "Export-only Title",
       author: "Export Author",
@@ -95,6 +96,35 @@ describe("story export filenames", () => {
       sourceBundle: undefined,
       theme: "high-contrast",
       font: "mono",
+    });
+  });
+
+  it("reports optional files only when they are added to the ZIP", async () => {
+    const result = await exportStoryHtml({
+      source: "Opening",
+      title: "Story",
+      filename: "story.ink",
+      htmlOptions: {
+        title: "Story",
+        author: "",
+        theme: "light",
+        font: "serif",
+        includeReadme: true,
+        includeSource: true,
+      },
+      compileStory: async () => ({
+        requestId: "compile",
+        runtimeStory: null,
+        compiledJson: "{}",
+        errors: [],
+        knots: [],
+      }),
+      createSourceBundle: async () => new Blob(["source"]),
+    });
+
+    expect(result).toEqual({
+      filename: "story.zip",
+      includedFiles: ["README.html", "source.inkpad"],
     });
   });
 });

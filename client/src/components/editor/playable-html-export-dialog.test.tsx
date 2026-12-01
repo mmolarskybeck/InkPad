@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { PlayableHtmlExportDialog } from "./playable-html-export-dialog";
 import type { MetadataField, StoryMetadata } from "@/lib/tag-interpreter";
+import { toast } from "sonner";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 
 const metadataWithTheme: StoryMetadata = {
   title: "Source Title",
@@ -17,11 +20,50 @@ const metadataNoTheme: StoryMetadata = {
   theme: null,
   sourceFields: new Set<MetadataField>(["title", "author"]),
 };
+const successfulExport = { ok: true as const, filename: "Story File.zip", includedFiles: [] };
 
 describe("PlayableHtmlExportDialog", () => {
+  it("keeps options open after failure and announces success with the generated filename on retry", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const onExport = vi.fn()
+      .mockResolvedValueOnce({ ok: false, message: "Compilation failed", error: new Error("Compilation failed") })
+      .mockResolvedValueOnce({ ok: true, filename: "Actual Story.zip", includedFiles: ["README.html"] });
+
+    render(
+      <PlayableHtmlExportDialog
+        open
+        metadata={metadataNoTheme}
+        storyTypeface="serif"
+        resolvedTheme="light"
+        resolvedFromSystem={false}
+        filename="Story File.ink"
+        onOpenChange={onOpenChange}
+        onExport={onExport}
+        onSetFileTheme={vi.fn()}
+        onStoryTypefaceChange={vi.fn()}
+      />,
+    );
+
+    const titleInput = screen.getByLabelText("Story title");
+    await user.clear(titleInput);
+    await user.type(titleInput, "Keep these choices");
+    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Compilation failed.*try again/i);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Story title")).toHaveValue("Keep these choices");
+
+    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(toast.success).toHaveBeenCalledWith("Download started: Actual Story.zip", {
+      description: "Unzip and open index.html to play. Included: README.html.",
+    });
+  });
+
   it("uses file theme as default when # theme: is set", async () => {
     const user = userEvent.setup();
-    const onExport = vi.fn();
+    const onExport = vi.fn().mockResolvedValue(successfulExport);
 
     render(
       <PlayableHtmlExportDialog
@@ -49,7 +91,7 @@ describe("PlayableHtmlExportDialog", () => {
 
   it("uses resolved preview theme as default when no # theme: tag", async () => {
     const user = userEvent.setup();
-    const onExport = vi.fn();
+    const onExport = vi.fn().mockResolvedValue(successfulExport);
 
     render(
       <PlayableHtmlExportDialog
@@ -83,7 +125,7 @@ describe("PlayableHtmlExportDialog", () => {
         resolvedFromSystem={false}
         filename="Story File.ink"
         onOpenChange={() => {}}
-        onExport={vi.fn()}
+        onExport={vi.fn().mockResolvedValue(successfulExport)}
         onSetFileTheme={vi.fn()}
         onStoryTypefaceChange={vi.fn()}
       />,
@@ -103,7 +145,7 @@ describe("PlayableHtmlExportDialog", () => {
         resolvedFromSystem
         filename="Story File.ink"
         onOpenChange={() => {}}
-        onExport={vi.fn()}
+        onExport={vi.fn().mockResolvedValue(successfulExport)}
         onSetFileTheme={vi.fn()}
         onStoryTypefaceChange={vi.fn()}
       />,
@@ -146,7 +188,7 @@ describe("PlayableHtmlExportDialog", () => {
 
   it("can make the export a one-off", async () => {
     const user = userEvent.setup();
-    const onExport = vi.fn();
+    const onExport = vi.fn().mockResolvedValue(successfulExport);
 
     render(
       <PlayableHtmlExportDialog
@@ -184,7 +226,7 @@ describe("PlayableHtmlExportDialog", () => {
         resolvedFromSystem={false}
         filename="Story File.ink"
         onOpenChange={() => {}}
-        onExport={vi.fn()}
+        onExport={vi.fn().mockResolvedValue(successfulExport)}
         onSetFileTheme={vi.fn()}
         onStoryTypefaceChange={onStoryTypefaceChange}
       />,

@@ -187,13 +187,28 @@ describe("StoryPreview", () => {
       />
     );
 
-    const status = screen.getByRole("status");
+    const status = screen.getByRole("status", { name: /1 error/ });
     expect(status).toHaveTextContent("1 error");
-    expect(status).not.toHaveTextContent("Showing last successful run");
+    expect(screen.getByText("Showing the last successful run. Fix errors and run again to preview your changes.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Re-run to update preview" })).not.toBeInTheDocument();
     await userEvent.click(status);
     expect(onViewProblems).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["transcript", true],
+    ["scene", true],
+    ["transcript", false],
+    ["scene", false],
+  ] as const)("shows stale-run explanation and Problems link in %s mode (header: %s)", async (previewMode, showHeader) => {
+    const onViewProblems = vi.fn();
+    renderWithTooltips(
+      <StoryPreview runtimeState={runtimeState} previewMode={previewMode} showHeader={showHeader} hasErrors errorCount={2} onMakeChoice={() => {}} onViewProblems={onViewProblems} />,
+    );
+    expect(screen.getByText("Showing the last successful run. Fix errors and run again to preview your changes.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Problems" }));
+    expect(onViewProblems).toHaveBeenCalledOnce();
   });
 
   it("makes View problems the primary action when no preview has ever run", async () => {
