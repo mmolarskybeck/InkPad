@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
 
+User-agent: ClankerView
+Allow: /
+
 Sitemap: https://inkpad.moretta.dev/sitemap.xml
