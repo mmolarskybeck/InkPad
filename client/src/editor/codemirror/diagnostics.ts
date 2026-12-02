@@ -355,9 +355,15 @@ export function toCodeMirrorDiagnostics(
       const lineNumber = getDiagnosticLine(diagnostic);
       const startColumn = getDiagnosticStartColumn(diagnostic);
       const endColumn = getDiagnosticEndColumn(diagnostic);
-      const from = lineNumberToOffset(state.doc, lineNumber, startColumn);
       const line = state.doc.line(Math.min(Math.max(lineNumber, 1), state.doc.lines));
-      const to = Math.max(from, Math.min(lineNumberToOffset(state.doc, lineNumber, endColumn), line.to));
+      // A missing divert target is the name alone: underline just that, not the
+      // whole line (compiler errors often arrive without a column).
+      const targetRange = "code" in diagnostic && diagnostic.code === UNRESOLVED_DIVERT_CODE && diagnostic.targetName
+        ? getTargetReplacementRange(state, lineNumber, diagnostic.targetName)
+        : null;
+      const from = targetRange?.from ?? lineNumberToOffset(state.doc, lineNumber, startColumn);
+      const to = targetRange?.to
+        ?? Math.max(from, Math.min(lineNumberToOffset(state.doc, lineNumber, endColumn), line.to));
       const severity = getEditorDiagnosticSeverity(diagnostic);
       const actions = getDiagnosticActions(state, diagnostic, options);
       const hint = "hint" in diagnostic ? diagnostic.hint : undefined;

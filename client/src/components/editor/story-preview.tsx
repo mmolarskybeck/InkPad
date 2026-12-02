@@ -246,78 +246,54 @@ export function StoryPreview({
               Story Preview
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {hasErrors && runtimeState ? (
+          {runtimeState ? (
+            <div className="flex shrink-0 items-center gap-0.5">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={onViewProblems}
-                    disabled={!onViewProblems}
-                    role="status"
-                    className="h-7 gap-1.5 px-2 text-[0.8125rem] font-medium tabular-nums text-destructive hover:bg-destructive/10 hover:text-destructive disabled:opacity-100"
-                    aria-label={`${errorCount === 1 ? "1 error" : `${errorCount} errors`}. Preview shows the last successful run. View problems.`}
+                    onClick={onStepBack}
+                    disabled={!runtimeState.canStepBack || !onStepBack}
+                    className="h-8 w-8 p-0 text-text-primary hover:bg-accent hover:text-text-emphasis disabled:opacity-35"
+                    aria-label="Back to previous choice"
                   >
-                    <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    {errorCount === 1 ? "1 error" : `${errorCount} errors`}
+                    <ArrowLeft className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  Preview shows the last successful run. Click to view problems.
-                </TooltipContent>
+                <TooltipContent side="bottom">Back to previous choice</TooltipContent>
               </Tooltip>
-            ) : null}
-            {runtimeState ? (
-              <>
-                <div className="h-4 w-px bg-border-color" aria-hidden="true" />
-                <div className="flex items-center gap-0.5">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={onStepBack}
-                        disabled={!runtimeState.canStepBack || !onStepBack}
-                        className="h-8 w-8 p-0 text-text-primary hover:bg-accent hover:text-text-emphasis disabled:opacity-35"
-                        aria-label="Back to previous choice"
-                      >
-                        <ArrowLeft className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">Back to previous choice</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={onRestart}
-                        disabled={!onRestart}
-                        className="h-8 w-8 p-0 text-text-primary hover:bg-accent hover:text-text-emphasis disabled:opacity-35"
-                        aria-label="Restart story from beginning"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">Restart story</TooltipContent>
-                  </Tooltip>
-                </div>
-              </>
-            ) : null}
-          </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onRestart}
+                    disabled={!onRestart}
+                    className="h-8 w-8 p-0 text-text-primary hover:bg-accent hover:text-text-emphasis disabled:opacity-35"
+                    aria-label="Restart story from beginning"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Restart story</TooltipContent>
+              </Tooltip>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {hasErrors && runtimeState ? (
-        <div role="status" aria-live="polite" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-warning/40 bg-warning/10 px-3 py-2 text-[0.8125rem] leading-snug text-text-emphasis sm:px-4">
-          <span>Showing the last successful run. Fix errors and run again to preview your changes.</span>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border-color bg-[color-mix(in_srgb,var(--error)_9%,var(--editor-bg))] px-3 py-2 text-[0.8125rem] leading-snug text-text-emphasis sm:px-4">
+          <span role="status" className="flex items-start gap-2">
+            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-error" aria-hidden="true" />
+            <span><strong className="font-semibold">{errorCount === 1 ? "1 compile error." : `${errorCount} compile errors.`}</strong> Showing the last successful run.</span>
+          </span>
           {onViewProblems ? (
             <Button type="button" variant="link" onClick={onViewProblems} className="h-auto shrink-0 p-0 text-[0.8125rem] font-medium text-accent-blue underline underline-offset-2">
-              Problems
+              View problems
             </Button>
           ) : null}
         </div>
@@ -417,7 +393,7 @@ export function StoryPreview({
                 </h3>
                 <p className="text-[0.9375rem] leading-[1.6] text-text-secondary text-balance">
                   {hasErrors
-                    ? "Your story can't run until its errors are fixed. Fix them, and the preview will be ready to run."
+                    ? "See the compiler message and where to fix it in Problems."
                     : "Try out choices as a reader would."}
                 </p>
               </div>
@@ -430,7 +406,7 @@ export function StoryPreview({
                       className="h-9 gap-2 bg-destructive px-6 text-[0.875rem] font-semibold tracking-[0.01em] text-destructive-foreground shadow-sm transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
                     >
                       <CircleAlert className="h-3.5 w-3.5" />
-                      {errorCount === 1 ? "View problem" : "View problems"}
+                      View problems
                     </Button>
                   ) : null
                 ) : onRun ? (

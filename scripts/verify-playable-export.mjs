@@ -80,14 +80,51 @@ try {
     await player.screenshot({ path: join(output, `${includeExtras ? "extras" : "minimal"}-offline.png`) });
     await offline.close();
   }
-  // Retained previews must identify themselves when a newer run fails.
-  await page.getByTestId("top-menu").getByRole("button", { name: "Run story", exact: true }).click();
+  const run = page.getByTestId("top-menu").getByRole("button", { name: "Run story", exact: true });
+  await run.click();
   await page.getByRole("button", { name: /Go inside/ }).waitFor();
-  await page.locator(".cm-content").fill("-> missing_target\n");
-  await page.getByTestId("top-menu").getByRole("button", { name: "Run story", exact: true }).click();
-  const staleMessage = page.getByText("Showing the last successful run. Fix errors and run again to preview your changes.", { exact: true });
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const dock = page.getByRole("region", { name: "Problems and inspectors dock" });
+  const divider = dock.getByRole("button", { name: /^Inspector divider:/ });
+  const variablesTab = dock.getByRole("tab", { name: /^Variables/ });
+  await variablesTab.click();
+  const dockHeight = (await dock.boundingBox()).height;
+  await divider.click();
+
+  // A live error leaves the dock alone. Failed Run restores it at the same height on Problems.
+  const editor = page.locator(".cm-content");
+  await editor.fill("Opening\n-> missing_target\n");
+  const staleMessage = page.getByRole("status").filter({ hasText: "1 compile error. Showing the last successful run." });
+  const viewProblems = page.getByRole("button", { name: "View problems", exact: true });
   await staleMessage.waitFor();
-  await page.getByRole("button", { name: "Problems", exact: true }).click();
+  assert.equal(await dock.getAttribute("data-collapsed"), "true");
+  const diagnostic = dock.getByText(/Divert target not found/);
+  await run.click();
+  await diagnostic.waitFor();
+  assert.equal((await dock.boundingBox()).height, dockHeight);
+  await viewProblems.waitFor({ state: "hidden" });
+  await page.locator(".cm-gutter-lint .cm-lint-marker-error").waitFor();
+  await page.waitForFunction(() => {
+    const selection = window.getSelection();
+    const line = selection?.anchorNode?.parentElement?.closest(".cm-line");
+    return selection?.isCollapsed && selection.anchorOffset === 0 && line?.textContent === "-> missing_target";
+  });
+  await variablesTab.click();
+  await viewProblems.click();
+  await diagnostic.waitFor();
+  await divider.click();
+  await editor.press("Control+Enter");
+  await diagnostic.waitFor();
+
+  await editor.fill("Opening\n* [A] -> missing_target\n* [B] -> missing_other\n");
+  await page.getByRole("button", { name: "Next error", exact: true }).waitFor();
+  await run.click();
+  await page.getByText("Error 1 of 2", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Next error", exact: true }).click();
+  await page.locator(".cm-activeLine").filter({ hasText: "missing_other" }).waitFor();
+  await page.getByRole("button", { name: "Previous error", exact: true }).click();
+  await page.locator(".cm-activeLine").filter({ hasText: "missing_target" }).waitFor();
+  await page.setViewportSize({ width: 1400, height: 900 });
   await page.screenshot({ path: join(output, "desktop.png") });
   await page.getByTestId("top-menu").getByRole("button", { name: "Edit title", exact: true }).click();
   await page.getByTestId("top-menu").getByRole("textbox").fill("Twelfth Night");

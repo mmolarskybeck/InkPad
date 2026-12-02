@@ -25,20 +25,20 @@
   --radius: 0.5rem;
   
   /* InkPad Light Theme Colors (Modern, Vibrant, Lively) */
-  --editor-bg: hsl(228, 30%, 96%); /* #f1f3f7 */
-  --panel-bg: hsl(228, 30%, 93%);  /* #e9ebf2 */
-  --border-color: hsl(228, 20%, 85%); /* #d2d5de */
-  --accent-blue: hsl(240, 90%, 65%); /* #5c68fc - Vibrant indigo */
-  --secondary-blue: hsl(195, 90%, 50%); /* #0ea5e9 - Sky blue */
-  --text-primary: hsl(230, 25%, 35%); /* #42486f - Sleek indigo-grey */
-  --text-emphasis: hsl(230, 40%, 20%); /* #1f2447 - Dark punchy navy */
+  --editor-bg: hsl(228, 30%, 96%);
+  --panel-bg: hsl(228, 30%, 93%);
+  --border-color: hsl(228, 20%, 85%);
+  --accent-blue: hsl(240, 90%, 65%); /* Vibrant indigo */
+  --secondary-blue: hsl(195, 90%, 50%); /* Sky blue */
+  --text-primary: hsl(230, 25%, 35%); /* Sleek indigo-grey */
+  --text-emphasis: hsl(230, 40%, 20%); /* Dark punchy navy */
   --text-secondary: hsl(230, 15%, 42%); /* readable secondary text on light panels */
   --success: hsl(151, 65%, 40%); /* Shared action/status emerald */
-  --error: hsl(340, 80%, 55%); /* #e82e6c - Vibrant pink-red */
-  --warning: hsl(30, 90%, 55%); /* #f58e1d - Bright orange */
-  --syntax-keyword: hsl(280, 70%, 60%); /* #a755ed - Vibrant purple */
+  --error: hsl(340, 80%, 55%); /* Vibrant pink-red */
+  --warning: hsl(30, 90%, 55%); /* Bright orange */
+  --syntax-keyword: hsl(280, 70%, 60%); /* Vibrant purple */
   --syntax-string: hsl(171, 72%, 32%); /* Text/data teal */
-  --syntax-number: hsl(15, 80%, 55%); /* #eb6b2f - Fun orange */
+  --syntax-number: hsl(15, 80%, 55%); /* Fun orange */
   --disabled-bg: hsl(228, 25%, 89%); /* Soft muted indigo-grey */
 }
 
@@ -116,6 +116,16 @@
   --syntax-keyword: #ffff00;
   --syntax-string: #72ff72;
   --syntax-number: #00ffff;
+}
+
+:root {
+  --diagnostic-error: var(--error);
+  --diagnostic-warning: var(--warning);
+}
+
+:root:not(.dark):not(.high-contrast) {
+  --diagnostic-error: color-mix(in srgb, var(--error) 75%, var(--text-emphasis));
+  --diagnostic-warning: color-mix(in srgb, var(--warning) 45%, var(--text-emphasis));
 }
 
 @layer base {
@@ -578,17 +588,18 @@
   --warning: hsl(30, 76%, 42%);
 }
 
-/* Transient error-line flash highlight (cleared by JS after 1.2s) */
+/* Transient error-line flash highlight (cleared by JS after 1.2s). Drawn as an
+   inset shadow so it layers over a diagnostic row tint instead of replacing it. */
 .error-line-flash {
-  background-color: oklch(62% 0.22 27 / 0.18);
+  box-shadow: inset 0 0 0 100vmax oklch(62% 0.22 27 / 0.18);
 }
 @media (prefers-reduced-motion: no-preference) {
   .error-line-flash {
     animation: error-line-fade 1.2s ease-out forwards;
   }
   @keyframes error-line-fade {
-    0%   { background-color: oklch(62% 0.22 27 / 0.28); }
-    100% { background-color: oklch(62% 0.22 27 / 0); }
+    0%   { box-shadow: inset 0 0 0 100vmax oklch(62% 0.22 27 / 0.28); }
+    100% { box-shadow: inset 0 0 0 100vmax oklch(62% 0.22 27 / 0); }
   }
 }
 

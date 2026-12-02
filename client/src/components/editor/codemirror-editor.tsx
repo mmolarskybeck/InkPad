@@ -59,6 +59,7 @@ import { lineNumberToOffset } from "@/editor/codemirror/coordinates";
 import { inkCompletions } from "@/editor/codemirror/completion";
 import { INK_SNIPPETS, type InkSnippet } from "@/features/snippets/ink-snippets";
 import { toCodeMirrorDiagnostics } from "@/editor/codemirror/diagnostics";
+import { diagnosticRows } from "@/editor/codemirror/diagnostic-lines";
 import { inkGoToDefinition } from "@/editor/codemirror/go-to-definition";
 import { inkInfoHover } from "@/editor/codemirror/hover";
 import { inkBuiltinFunctions } from "@/editor/codemirror/ink-builtins";
@@ -141,7 +142,7 @@ export interface CodeMirrorEditorHandle {
   jumpToOffset: (offset: number) => void;
   insertTextAtCursor: (insert: string | CodeMirrorEditorInsertOptions) => void;
   insertSnippet: (template: string) => void;
-  jumpToLine: (line: number) => void;
+  jumpToLine: (line: number, options?: { focus?: boolean }) => void;
   openFind: () => void;
   openReplace: () => void;
   closeFind: () => void;
@@ -230,6 +231,27 @@ function createThemeExtension(fontSize: number, isDark: boolean, isMobileLayout:
     ".cm-activeLineGutter": {
       backgroundColor: "color-mix(in srgb, var(--accent-blue) 9%, transparent)",
       color: "var(--text-emphasis)",
+    },
+    // Diagnostic rows (see diagnostic-lines.ts): the tint spans gutter and
+    // code as one band, and the line number takes the severity colour, so no
+    // separate marker column is needed.
+    ".cm-line.cm-diagnosticRow-error, .cm-gutterElement.cm-diagnosticRow-error": {
+      backgroundColor: "color-mix(in srgb, var(--error) 9%, transparent)",
+    },
+    ".cm-line.cm-diagnosticRow-warning, .cm-gutterElement.cm-diagnosticRow-warning": {
+      backgroundColor: "color-mix(in srgb, var(--warning) 7%, transparent)",
+    },
+    ".cm-activeLine.cm-diagnosticRow-error, .cm-activeLineGutter.cm-diagnosticRow-error": {
+      backgroundColor: "color-mix(in srgb, var(--error) 15%, transparent)",
+    },
+    ".cm-activeLine.cm-diagnosticRow-warning, .cm-activeLineGutter.cm-diagnosticRow-warning": {
+      backgroundColor: "color-mix(in srgb, var(--warning) 12%, transparent)",
+    },
+    ".cm-lineNumbers .cm-gutterElement.cm-diagnosticRow-error": {
+      color: "var(--diagnostic-error)",
+    },
+    ".cm-lineNumbers .cm-gutterElement.cm-diagnosticRow-warning": {
+      color: "var(--diagnostic-warning)",
     },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
       backgroundColor: "color-mix(in srgb, var(--accent-blue) 34%, transparent)",
@@ -582,7 +604,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     emitControlState(nextState);
   }, [emitControlState]);
 
-  const jumpToLineNumber = useCallback((line: number) => {
+  const jumpToLineNumber = useCallback((line: number, { focus = true } = {}) => {
     const view = viewRef.current;
     if (!view) return;
 
@@ -592,7 +614,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       effects: flashLineEffect.of(line),
       scrollIntoView: true,
     });
-    view.focus();
+    if (focus) view.focus();
 
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     flashTimerRef.current = setTimeout(() => {
@@ -637,6 +659,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     inkBuiltinFunctions,
     inkIdentifierOccurrences,
     flashLineField,
+    diagnosticRows,
     EditorState.tabSize.of(2),
     indentUnit.of("  "),
     languageCompartmentRef.current.of(InkLanguageSupport()),
@@ -836,9 +859,6 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     view.focus();
   }, []);
 
-  const jumpToLine = useCallback((line: number) => {
-    jumpToLineNumber(line);
-  }, [jumpToLineNumber]);
 
   const runCommand = useCallback((command: (view: EditorView) => boolean) => {
     const view = viewRef.current;
@@ -885,11 +905,11 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       });
       view.focus();
     },
-    revealLine: jumpToLine,
+    revealLine: jumpToLineNumber,
     jumpToOffset,
     insertTextAtCursor,
     insertSnippet: insertSnippetTemplate,
-    jumpToLine,
+    jumpToLine: jumpToLineNumber,
     openFind: () => runCommand(openSearchPanelSafely),
     openReplace: () => runCommand(openSearchPanelSafely),
     closeFind: () => runCommand(closeSearchPanel),
@@ -901,7 +921,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     focusEditor,
     insertSnippetTemplate,
     insertTextAtCursor,
-    jumpToLine,
+    jumpToLineNumber,
     jumpToOffset,
     replaceRange,
     replaceDocument,

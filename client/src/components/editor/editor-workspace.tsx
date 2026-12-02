@@ -21,6 +21,7 @@ import type {
 import type { AnalyticsMobileTab, PanelLayout } from "@/lib/analytics";
 import { useMobileKeyboardInset } from "@/hooks/use-mobile-keyboard-inset";
 import { useElementWidth } from "@/hooks/use-element-width";
+import { useMediaQuery } from "@/hooks/use-media-query";
 
 export type MobileTab = "code" | "preview";
 export type MobileDrawer = "problems" | "variables" | "snippets" | null;
@@ -28,7 +29,10 @@ export type FocusedPanel = "code" | "preview" | null;
 export type DesktopDockTab = "problems" | "variables";
 export type DockMode = "split" | "tabbed";
 export type DockSidePanelTab = "variables";
-export type DesktopBottomPanelHandle = ImperativePanelHandle;
+export interface DesktopBottomPanelHandle {
+  showTab: (tab: DesktopDockTab) => void;
+  focus: () => void;
+}
 
 const MOBILE_SNIPPET_TAP_MOVE_THRESHOLD = 12;
 // Height of the whole-dock collapsed strip (h-8) — kept in sync with that
@@ -69,20 +73,21 @@ const DOCK_COLLAPSED_STRIP_BUTTON_CLASSES = "relative flex h-full items-center r
 interface DockPaneHeaderProps {
   icon: LucideIcon;
   label: string;
-  count: number;
+  count: number | string;
+  indicatorClassName?: string;
   action?: ReactNode;
 }
 
 // Shared header shell for the Problems and Variables panes in the wide
 // (>=1100px) dock split, so the two panes are structurally identical. These
 // are plain labels, not tabs — the split view shows both panes at once.
-function DockPaneHeader({ icon: Icon, label, count, action }: DockPaneHeaderProps) {
+function DockPaneHeader({ icon: Icon, label, count, indicatorClassName, action }: DockPaneHeaderProps) {
   return (
     <div className="flex h-10 shrink-0 items-center justify-between border-b border-border-color bg-panel-bg pr-1">
       <div className="flex h-10 items-center gap-2 px-4 text-[0.8125rem] font-medium text-text-emphasis">
-        <Icon className="h-3.5 w-3.5 text-accent-blue" aria-hidden="true" />
+        <Icon className={`h-3.5 w-3.5 ${indicatorClassName ?? "text-accent-blue"}`} aria-hidden="true" />
         {label}
-        <span className="tabular-nums text-text-secondary">{count}</span>
+        <span className={`tabular-nums ${indicatorClassName ?? "text-text-secondary"}`}>{count}</span>
       </div>
       {action}
     </div>
@@ -122,7 +127,7 @@ interface EditorWorkspaceProps {
   focusedPanel: FocusedPanel;
   setFocusedPanel: Dispatch<SetStateAction<FocusedPanel>>;
   editorPane: ReactNode;
-  previewPane: ReactNode;
+  renderPreviewPane: (isProblemsVisible: boolean) => ReactNode;
   mobileCodeTabLabel?: ReactNode;
   mobileCodeTabMenu?: ReactNode;
   problemsPane: ReactNode;
@@ -131,8 +136,9 @@ interface EditorWorkspaceProps {
   compactVariablesPane: ReactNode;
   mobileProblemsPane: ReactNode;
   mobileVariablesPane: ReactNode;
-  problemCount: number;
-  variableCount: number;
+  errorCount: number;
+  warningCount: number;
+  variableCount: number | null;
   // No longer used to decide whether the variables pane renders — the dock
   // now always shows it and lets the user collapse/expand it in place.
   // Kept so existing callers (and Settings) don't need to change yet.
@@ -170,7 +176,7 @@ export function EditorWorkspace({
   focusedPanel,
   setFocusedPanel,
   editorPane,
-  previewPane,
+  renderPreviewPane,
   mobileCodeTabLabel,
   mobileCodeTabMenu,
   problemsPane,
@@ -179,7 +185,8 @@ export function EditorWorkspace({
   compactVariablesPane,
   mobileProblemsPane,
   mobileVariablesPane,
-  problemCount,
+  errorCount,
+  warningCount,
   variableCount,
   showVariablesInspector,
   onHideSidePanelTab,
@@ -241,6 +248,18 @@ export function EditorWorkspace({
       return "split";
     }
   });
+  const desktopDockRef = useRef<HTMLElement>(null);
+  const isWideDock = useMediaQuery("(min-width: 1100px)");
+  const isProblemsVisible = isMobile
+    ? mobileDrawer === "problems"
+    : !isDesktopBottomPanelCollapsed && (dockTab === "problems" || (isWideDock && dockMode === "split"));
+  const previewPane = renderPreviewPane(isProblemsVisible);
+  const problemCount = errorCount + warningCount;
+  const problemIndicatorClass = errorCount > 0
+    ? "text-[color:var(--diagnostic-error)]"
+    : warningCount > 0 ? "text-[color:var(--diagnostic-warning)]" : undefined;
+  const ProblemsIcon = warningCount > 0 && errorCount === 0 ? AlertTriangle : AlertCircle;
+  const variableCountLabel = variableCount ?? "—";
 
   useEffect(() => {
     try {
@@ -265,49 +284,6 @@ export function EditorWorkspace({
   const getDesktopWorkspaceHeight = useCallback(() => {
     return desktopWorkspaceRef.current?.clientHeight ?? 900;
   }, []);
-
-  const resizeDesktopBottomPanel = useCallback((size: number) => {
-    const workspaceHeight = getDesktopWorkspaceHeight();
-    const requestedHeight = size <= 100 ? workspaceHeight * (size / 100) : size;
-
-    if (requestedHeight <= DESKTOP_BOTTOM_PANEL_COLLAPSE_SNAP_HEIGHT) {
-      setIsDesktopBottomPanelCollapsed(true);
-      return;
-    }
-
-    setIsDesktopBottomPanelCollapsed(false);
-    setDesktopBottomPanelHeight(clampDesktopBottomPanelHeight(requestedHeight, workspaceHeight));
-  }, [getDesktopWorkspaceHeight]);
-
-  const expandDesktopBottomPanel = useCallback((minSize?: number) => {
-    setIsDesktopBottomPanelCollapsed(false);
-    if (typeof minSize === "number") {
-      resizeDesktopBottomPanel(minSize);
-    }
-  }, [resizeDesktopBottomPanel]);
-
-  useImperativeHandle(desktopBottomPanelRef, () => ({
-    collapse: () => setIsDesktopBottomPanelCollapsed(true),
-    expand: expandDesktopBottomPanel,
-    getId: () => "desktop-bottom-inspector-dock",
-    getSize: () => {
-      const workspaceHeight = getDesktopWorkspaceHeight();
-      const currentHeight = isDesktopBottomPanelCollapsed
-        ? DESKTOP_BOTTOM_PANEL_COLLAPSED_HEIGHT
-        : desktopBottomPanelHeight;
-      return (currentHeight / workspaceHeight) * 100;
-    },
-    isCollapsed: () => isDesktopBottomPanelCollapsed,
-    isExpanded: () => !isDesktopBottomPanelCollapsed,
-    resize: resizeDesktopBottomPanel,
-  }), [
-    desktopBottomPanelHeight,
-    desktopBottomPanelRef,
-    expandDesktopBottomPanel,
-    getDesktopWorkspaceHeight,
-    isDesktopBottomPanelCollapsed,
-    resizeDesktopBottomPanel,
-  ]);
 
   const updateBottomPanelDrag = useCallback((clientY: number) => {
     const drag = bottomPanelDragRef.current;
@@ -444,6 +420,10 @@ export function EditorWorkspace({
     setIsDesktopBottomPanelCollapsed(false);
     setDockTab(tab);
   }, []);
+  useImperativeHandle(desktopBottomPanelRef, () => ({
+    showTab: handleExpandDesktopBottomPanelToTab,
+    focus: () => desktopDockRef.current?.focus({ preventScroll: true }),
+  }), [handleExpandDesktopBottomPanelToTab]);
 
   // Closes one pane of the wide split view, switching the dock to tabbed
   // mode with the other pane active.
@@ -944,8 +924,10 @@ export function EditorWorkspace({
           )}
         </div>
         <section
+          ref={desktopDockRef}
+          tabIndex={-1}
           aria-label="Problems and inspectors dock"
-          className="relative shrink-0 overflow-hidden border-t border-border-color bg-panel-bg motion-reduce:transition-none"
+          className="relative shrink-0 overflow-hidden border-t border-border-color bg-panel-bg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
           data-collapsed={isDesktopBottomPanelCollapsed}
           style={{
             height: isDesktopBottomPanelCollapsed
@@ -981,9 +963,9 @@ export function EditorWorkspace({
                 onClick={() => handleExpandDesktopBottomPanelToTab("problems")}
                 className={DOCK_COLLAPSED_STRIP_BUTTON_CLASSES}
               >
-                <AlertCircle className="mr-2 h-3.5 w-3.5 text-accent-blue" aria-hidden="true" />
+                <ProblemsIcon className={`mr-2 h-3.5 w-3.5 ${problemIndicatorClass ?? "text-accent-blue"}`} aria-hidden="true" />
                 Problems
-                <span className="ml-2 tabular-nums text-text-secondary">{problemCount}</span>
+                <span className={`ml-2 tabular-nums ${problemIndicatorClass ?? "text-text-secondary"}`}>{problemCount}</span>
               </button>
               <button
                 type="button"
@@ -992,7 +974,7 @@ export function EditorWorkspace({
               >
                 <List className="mr-2 h-3.5 w-3.5 text-accent-blue" aria-hidden="true" />
                 Variables
-                <span className="ml-2 tabular-nums text-text-secondary">{variableCount}</span>
+                <span className="ml-2 tabular-nums text-text-secondary">{variableCountLabel}</span>
               </button>
             </div>
           ) : (
@@ -1009,9 +991,10 @@ export function EditorWorkspace({
                     >
                       <div className="flex h-full flex-col">
                         <DockPaneHeader
-                          icon={AlertCircle}
+                          icon={ProblemsIcon}
                           label="Problems"
                           count={problemCount}
+                          indicatorClassName={problemIndicatorClass}
                         />
                         <div className="min-h-0 flex-1">
                           {compactProblemsPane}
@@ -1030,7 +1013,7 @@ export function EditorWorkspace({
                         <DockPaneHeader
                           icon={List}
                           label="Variables"
-                          count={variableCount}
+                          count={variableCountLabel}
                         />
                         <div className="min-h-0 flex-1">
                           {compactVariablesPane}
@@ -1047,14 +1030,14 @@ export function EditorWorkspace({
               >
                 <TabsList className="flex h-10 w-full shrink-0 justify-start rounded-none border-b border-border-color bg-panel-bg p-0 text-text-secondary">
                   <TabsTrigger value="problems" className={DOCK_TAB_TRIGGER_CLASSES}>
-                    <AlertCircle className="mr-2 h-3.5 w-3.5 text-accent-blue" />
+                    <ProblemsIcon className={`mr-2 h-3.5 w-3.5 ${problemIndicatorClass ?? "text-accent-blue"}`} aria-hidden="true" />
                     Problems
-                    <span className="ml-2 tabular-nums text-text-secondary">{problemCount}</span>
+                    <span className={`ml-2 tabular-nums ${problemIndicatorClass ?? "text-text-secondary"}`}>{problemCount}</span>
                   </TabsTrigger>
                   <TabsTrigger value="variables" className={DOCK_TAB_TRIGGER_CLASSES}>
                     <List className="mr-2 h-3.5 w-3.5 text-accent-blue" />
                     Variables
-                    <span className="ml-2 tabular-nums text-text-secondary">{variableCount}</span>
+                    <span className="ml-2 tabular-nums text-text-secondary">{variableCountLabel}</span>
                   </TabsTrigger>
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -1196,10 +1179,10 @@ export function EditorWorkspace({
               <button
                 type="button"
                 onClick={handleProblemsChipClick}
-                className="flex h-full min-w-10 shrink-0 items-center justify-center gap-1 rounded border border-error/40 bg-panel-bg px-2 text-[0.8125rem] font-medium tabular-nums text-error transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+                className={`flex h-full min-w-10 shrink-0 items-center justify-center gap-1 rounded border border-border-color bg-panel-bg px-2 text-[0.8125rem] font-medium tabular-nums transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue ${problemIndicatorClass}`}
                 aria-label={`Open problems, ${problemCount} found`}
               >
-                <AlertTriangle className="h-3.5 w-3.5" />
+                <ProblemsIcon className="h-3.5 w-3.5" aria-hidden="true" />
                 {problemCount}
               </button>
             )}
@@ -1252,14 +1235,14 @@ export function EditorWorkspace({
             </>
           )}
           <Button variant="ghost" onClick={() => handleMobileDrawerToggle("problems")} aria-label={`Problems ${problemCount}`} aria-pressed={mobileDrawer === "problems"} className="h-full min-w-0 flex-1 rounded-none justify-center gap-1.5 px-1 text-[0.75rem] text-text-primary hover:bg-accent hover:text-text-emphasis aria-pressed:bg-accent aria-pressed:text-text-emphasis min-[360px]:gap-2 min-[360px]:text-[0.8125rem]">
-            <AlertTriangle className="h-4 w-4 text-error" />
+            <ProblemsIcon className={`h-4 w-4 ${problemIndicatorClass ?? "text-accent-blue"}`} aria-hidden="true" />
             <span className="hidden min-[340px]:inline">Problems</span>
-            <span className="tabular-nums text-text-secondary">{problemCount}</span>
+            <span className={`tabular-nums ${problemIndicatorClass ?? "text-text-secondary"}`}>{problemCount}</span>
           </Button>
-          <Button variant="ghost" onClick={() => handleMobileDrawerToggle("variables")} aria-label={`Variables ${variableCount}`} aria-pressed={mobileDrawer === "variables"} className="h-full min-w-0 flex-1 rounded-none justify-center gap-1.5 px-1 text-[0.75rem] text-text-primary hover:bg-accent hover:text-text-emphasis aria-pressed:bg-accent aria-pressed:text-text-emphasis min-[360px]:gap-2 min-[360px]:text-[0.8125rem]">
+          <Button variant="ghost" onClick={() => handleMobileDrawerToggle("variables")} aria-label={variableCount === null ? "Variables unavailable" : `Variables ${variableCount}`} aria-pressed={mobileDrawer === "variables"} className="h-full min-w-0 flex-1 rounded-none justify-center gap-1.5 px-1 text-[0.75rem] text-text-primary hover:bg-accent hover:text-text-emphasis aria-pressed:bg-accent aria-pressed:text-text-emphasis min-[360px]:gap-2 min-[360px]:text-[0.8125rem]">
             <List className="h-4 w-4 text-accent-blue" />
             <span className="hidden min-[340px]:inline">Variables</span>
-            <span className="tabular-nums text-text-secondary">{variableCount}</span>
+            <span className="tabular-nums text-text-secondary">{variableCountLabel}</span>
           </Button>
         </div>
       )}

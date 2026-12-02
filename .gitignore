@@ -107,7 +107,8 @@ vite.config.ts.*
 .claude
 .github
 .agents
-.impeccable
+.impeccable/*
+!.impeccable/design-full.md
 
 # Dev notes
 PRODUCT.md

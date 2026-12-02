@@ -25,6 +25,7 @@ import {
 import { InsertPalette } from "@/components/editor/insert-palette";
 import { CustomSnippetDialog } from "@/components/editor/custom-snippet-dialog";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -60,7 +61,8 @@ import { getDisplayTitleFromFilename, getFilename, replaceFilenameExtension } fr
 import { createInkDocumentId } from "@/lib/ink-document-id";
 import { cn } from "@/lib/utils";
 import { useStoryExport } from "@/features/export/useStoryExport";
-import { AlertTriangle, Copy, File, FilePlus2, FileText, Lock, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Copy, File, FilePlus2, FileText, Lock, Trash2, X } from "lucide-react";
+import type { InkCompilerError } from "@/lib/ink-compiler";
 import type { InkDocument } from "@/types/ink-document";
 import type { InkProject } from "@/types/ink-project";
 import type { StoredInkDocument } from "@/lib/file-operations";
@@ -93,7 +95,7 @@ import type { InkSymbol } from "@/inkLanguage/inkSymbols";
 import { adaptCompilerDiagnostic } from "@/inkLanguage/diagnosticAdapter";
 import { getMissingStartDiagnostic } from "@/inkLanguage/inkDiagnostics";
 import type { EditorDiagnostic } from "@/types/editor-diagnostic";
-import { getEditorDiagnosticLine, getEditorDiagnosticSeverity } from "@/types/editor-diagnostic";
+import { getEditorDiagnosticLine } from "@/types/editor-diagnostic";
 import {
   createSingleFileProject,
   deleteProjectFile,
@@ -504,6 +506,12 @@ export default function Editor() {
   const [inlineRenameRequest, setInlineRenameRequest] = useState<{ fileId: string; key: number } | null>(null);
   const [projectDeleteTarget, setProjectDeleteTarget] = useState<string | null>(null);
   const [storySessionKey, setStorySessionKey] = useState(0);
+  const [selectedCompileError, setSelectedCompileError] = useState<{
+    projectId: string;
+    fileId: string;
+    line: number;
+    message: string;
+  } | null>(null);
   const [editorControlState, setEditorControlState] = useState<CodeMirrorEditorControlState>({
     canUndo: false,
     canRedo: false,
@@ -1053,49 +1061,15 @@ export default function Editor() {
     toast.error(message, { description: error instanceof Error ? error.message : "Unknown error" });
   }, []);
 
-  const handleRun = useCallback(async () => {
-    // Use the editor's value as source of truth and do immediate compile
-    const editorSource = editorRef.current?.getValue() || "";
-    const sourceToCompile = editorSource || currentDocument.source;
-    const projectToCompile = withProjectFileSource(currentProject, activeFileId, sourceToCompile);
-    const compileInput = getProjectCompileInput(projectToCompile);
-    const compileStartedAt = performance.now();
-    const result = await compileNow(compileInput);
-    const compileTimeMs = performance.now() - compileStartedAt;
-    
-    if (result?.runtimeStory) {
-      trackStoryRun({
-        result: "success",
-        storyText: sourceToCompile,
-        compileTimeMs,
-      });
-      runStory(result.runtimeStory); // Pass the freshly compiled runtime story directly
-      setStorySessionKey(k => k + 1);
-      setMobileTab("preview");
-      if (!isMobile && focusedPanel !== null) {
-        setFocusedPanel("preview");
-      }
+  const showProblems = useCallback(() => {
+    setMobileTab("code");
+    if (isMobile) {
+      setMobileDrawer("problems");
     } else {
-      trackStoryRun({
-        result: "compiler_error",
-        storyText: sourceToCompile,
-        compileTimeMs,
-      });
-      console.error("Compile failed; not running.", result?.errors);
-      if (isMobile) {
-        setMobileTab("code");
-        setMobileDrawer("problems");
-      } else {
-        if (focusedPanel !== null) {
-          setFocusedPanel("code");
-          setMobileTab("code");
-        }
-        if ((desktopBottomPanelRef.current?.getSize() ?? 25) < 25) {
-          desktopBottomPanelRef.current?.resize(25);
-        }
-      }
+      setFocusedPanel((panel) => panel === null ? null : "code");
+      desktopBottomPanelRef.current?.showTab("problems");
     }
-  }, [activeFileId, compileNow, currentDocument.source, currentProject, focusedPanel, isMobile, runStory]);
+  }, [isMobile]);
 
   const handleRestart = useCallback(() => {
     setStorySessionKey(k => k + 1);
@@ -1152,22 +1126,24 @@ export default function Editor() {
     }
   }, [exportProjectArchive, handleExportError]);
 
-  const switchToProjectFile = useCallback((fileId: string, options?: { line?: number }) => {
+  const switchToProjectFile = useCallback((fileId: string, options?: { line?: number; focusEditor?: boolean }) => {
     if (!Object.prototype.hasOwnProperty.call(currentProject.files, fileId)) return;
 
-    const activeSource = editorRef.current?.getValue() ?? currentDocument.source;
-    const projectWithLatestActiveFile = withProjectFileSource(currentProject, activeFileId, activeSource);
-    const nextSource = getProjectFileSource(projectWithLatestActiveFile, fileId);
-    setCurrentProject(projectWithLatestActiveFile);
-    setActiveFileId(fileId);
-    setEditorBufferKey((key) => key + 1);
-    resetBufferedSource(nextSource);
-    setCurrentDocument((document) => ({
-      ...document,
-      filename: fileId,
-      source: nextSource,
-      updatedAt: Date.now(),
-    }));
+    if (fileId !== activeFileId) {
+      const activeSource = editorRef.current?.getValue() ?? currentDocument.source;
+      const projectWithLatestActiveFile = withProjectFileSource(currentProject, activeFileId, activeSource);
+      const nextSource = getProjectFileSource(projectWithLatestActiveFile, fileId);
+      setCurrentProject(projectWithLatestActiveFile);
+      setActiveFileId(fileId);
+      setEditorBufferKey((key) => key + 1);
+      resetBufferedSource(nextSource);
+      setCurrentDocument((document) => ({
+        ...document,
+        filename: fileId,
+        source: nextSource,
+        updatedAt: Date.now(),
+      }));
+    }
     setMobileDrawer(null);
     setMobileTab("code");
     if (!isMobile && focusedPanel !== null) {
@@ -1176,7 +1152,7 @@ export default function Editor() {
     window.setTimeout(() => {
       editorRef.current?.layout();
       if (options?.line) {
-        editorRef.current?.jumpToLine(options.line);
+        editorRef.current?.jumpToLine(options.line, { focus: options.focusEditor });
       }
     }, 0);
   }, [
@@ -1187,6 +1163,56 @@ export default function Editor() {
     isMobile,
     resetBufferedSource,
   ]);
+
+  const goToCompileError = useCallback((error: InkCompilerError, focusEditor = true) => {
+    const fileId = error.fileId ?? currentProject.entryFile;
+    setSelectedCompileError({ projectId: currentProject.id, fileId, line: error.line, message: error.message });
+    switchToProjectFile(fileId, { line: error.line, focusEditor });
+  }, [currentProject.entryFile, currentProject.id, switchToProjectFile]);
+
+  const runEditorContextRef = useRef({ projectId: currentProject.id, activeFileId, goToCompileError });
+  runEditorContextRef.current = { projectId: currentProject.id, activeFileId, goToCompileError };
+
+  const handleRun = useCallback(async () => {
+    // Use the editor's value as source of truth and do immediate compile
+    const sourceToCompile = editorRef.current?.getValue() ?? currentDocument.source;
+    const projectToCompile = withProjectFileSource(currentProject, activeFileId, sourceToCompile);
+    const compileInput = getProjectCompileInput(projectToCompile);
+    const compileStartedAt = performance.now();
+    const result = await compileNow(compileInput);
+    const editorContext = runEditorContextRef.current;
+    if (!result || editorContext.projectId !== currentProject.id) return;
+    const compileTimeMs = performance.now() - compileStartedAt;
+
+    if (result.runtimeStory) {
+      trackStoryRun({
+        result: "success",
+        storyText: sourceToCompile,
+        compileTimeMs,
+      });
+      runStory(result.runtimeStory); // Pass the freshly compiled runtime story directly
+      setStorySessionKey(k => k + 1);
+      setMobileTab("preview");
+      if (!isMobile && focusedPanel !== null) {
+        setFocusedPanel("preview");
+      }
+    } else {
+      trackStoryRun({
+        result: "compiler_error",
+        storyText: sourceToCompile,
+        compileTimeMs,
+      });
+      showProblems();
+      // The phone drawer already leads with the diagnostic. Tapping its row
+      // dismisses it and takes the user to the source.
+      if (!isMobile && editorContext.activeFileId === activeFileId) {
+        const firstError = result.errors.find((error) => error.type === "error");
+        if (firstError) {
+          editorContext.goToCompileError(firstError);
+        }
+      }
+    }
+  }, [activeFileId, compileNow, currentDocument.source, currentProject, focusedPanel, isMobile, runStory, showProblems]);
 
   // ── Naming fan-out: # title: tag → project name → {entry file, export name} ──
   // Story Title resolves from the entry file's own source (not compiled
@@ -1553,9 +1579,13 @@ export default function Editor() {
   }, [switchToProjectFile]);
 
   const handleErrorClick = useCallback((error: EditorDiagnostic) => {
+    if (error.source === "inkjs" && error.type === "error") {
+      goToCompileError(error);
+      return;
+    }
     const fileId = error.fileId ?? activeFileId;
     switchToProjectFile(fileId, { line: getEditorDiagnosticLine(error) });
-  }, [activeFileId, switchToProjectFile]);
+  }, [activeFileId, goToCompileError, switchToProjectFile]);
 
   const handleToggleFind = useCallback(() => {
     setMobileDrawer(null);
@@ -1705,26 +1735,22 @@ export default function Editor() {
     })),
     ...inkpadDiagnostics,
   ]), [currentProject.entryFile, errors, inkpadDiagnostics]);
-  const errorCount = errors.filter(e => e.type === "error").length;
+  const compileErrors = errors.filter(e => e.type === "error");
+  const errorCount = compileErrors.length;
   const warningCount = errors.filter(e => e.type === "warning").length;
-
-  const handleViewProblems = useCallback(() => {
-    if (isMobile) {
-      setMobileTab("code");
-      setMobileDrawer("problems");
-    } else {
-      if (focusedPanel !== null) {
-        setFocusedPanel("code");
-      }
-      if ((desktopBottomPanelRef.current?.getSize() ?? 25) < 25) {
-        desktopBottomPanelRef.current?.resize(25);
-      }
-    }
-    const firstError = editorDiagnostics.find((d) => getEditorDiagnosticSeverity(d) === "error");
-    if (firstError) {
-      handleErrorClick(firstError);
-    }
-  }, [editorDiagnostics, focusedPanel, handleErrorClick, isMobile]);
+  const selectedErrorIndex = selectedCompileError?.projectId === currentProject.id
+    ? compileErrors.findIndex((error) => (
+      (error.fileId ?? currentProject.entryFile) === selectedCompileError.fileId
+      && error.line === selectedCompileError.line
+      && error.message === selectedCompileError.message
+    ))
+    : -1;
+  const stepThroughErrors = (direction: 1 | -1) => {
+    const nextIndex = selectedErrorIndex === -1
+      ? (direction === 1 ? 0 : errorCount - 1)
+      : (selectedErrorIndex + direction + errorCount) % errorCount;
+    goToCompileError(compileErrors[nextIndex], false);
+  };
 
   const handleErrorPanelOpened = useCallback(() => {
     trackErrorPanelOpened(errorCount + warningCount);
@@ -1863,6 +1889,27 @@ export default function Editor() {
       </DropdownMenuItem>
     </DropdownMenuContent>
   );
+  const errorNavigation = errorCount > 1 ? (
+    <div role="group" aria-label="Navigate compile errors" className="flex shrink-0 items-center gap-0.5">
+      <span aria-live="polite" className="px-1.5 text-[0.75rem] tabular-nums text-text-emphasis">
+        {selectedErrorIndex === -1 ? `${errorCount} errors` : `Error ${selectedErrorIndex + 1} of ${errorCount}`}
+      </span>
+      {([
+        { label: "Previous error", icon: ChevronUp, direction: -1 },
+        { label: "Next error", icon: ChevronDown, direction: 1 },
+      ] as const).map(({ label, icon: Icon, direction }) => (
+        <Tooltip key={label}>
+          <TooltipTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" className={isMobile ? "h-9 w-10" : "h-8 w-8"} aria-label={label} onClick={() => stepThroughErrors(direction)}>
+              <Icon className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{label}</TooltipContent>
+        </Tooltip>
+      ))}
+    </div>
+  ) : null;
+  const showEditorHeader = !isMobile && focusedPanel === null;
   const editorPane = (
     <div className={`${isMobile ? "flex-col" : "flex-row"} relative flex h-full min-h-0 bg-editor-bg`}>
       {!isMobile && (
@@ -1888,6 +1935,11 @@ export default function Editor() {
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {!showEditorHeader && errorNavigation && (
+          <div className="flex shrink-0 justify-end border-b border-border-color bg-panel-bg px-2">
+            {errorNavigation}
+          </div>
+        )}
         <div className="min-h-0 flex-1">
           <CodeEditorPane
             editorRef={editorRef}
@@ -1905,22 +1957,25 @@ export default function Editor() {
             fileName={activeFileId}
             isMobileLayout={isMobile}
             autoFocus={editorAutoFocusRef.current}
-            showHeader={!isMobile && focusedPanel === null}
+            showHeader={showEditorHeader}
             fontSize={preferences.editorFontSize}
             wordWrap={preferences.wordWrap}
             onRenameFile={(nextName) => handleInlineProjectFileRename(activeFileId, nextName)}
             headerActions={!isMobile ? (
-              <InsertPalette
-                snippets={snippetLibrary.snippets}
-                onInsertSyntax={handleInsertSyntax}
-                onInsertSnippet={handleInsertSnippet}
-                customSnippets={snippetLibrary.customSnippets}
-                onCreateCustomSnippet={handleCreateCustomSnippet}
-                onEditCustomSnippet={handleEditCustomSnippet}
-                onDeleteCustomSnippet={setCustomSnippetToDelete}
-                open={insertPaletteOpen}
-                onOpenChange={setInsertPaletteOpen}
-              />
+              <>
+                {errorNavigation}
+                <InsertPalette
+                  snippets={snippetLibrary.snippets}
+                  onInsertSyntax={handleInsertSyntax}
+                  onInsertSnippet={handleInsertSnippet}
+                  customSnippets={snippetLibrary.customSnippets}
+                  onCreateCustomSnippet={handleCreateCustomSnippet}
+                  onEditCustomSnippet={handleEditCustomSnippet}
+                  onDeleteCustomSnippet={setCustomSnippetToDelete}
+                  open={insertPaletteOpen}
+                  onOpenChange={setInsertPaletteOpen}
+                />
+              </>
             ) : undefined}
             isPhone={isMobile}
             isVisible={!isMobile || mobileTab === "code"}
@@ -1930,7 +1985,7 @@ export default function Editor() {
     </div>
   );
 
-  const previewPane = (
+  const renderPreviewPane = (isProblemsVisible: boolean) => (
     <StoryPreview
       runtimeState={runtimeState}
       isFirstVisit={isFirstVisit}
@@ -1947,7 +2002,10 @@ export default function Editor() {
       sessionKey={storySessionKey}
       hasErrors={compileStatus === "error"}
       errorCount={errorCount}
-      onViewProblems={handleViewProblems}
+      onViewProblems={isProblemsVisible ? undefined : () => {
+        showProblems();
+        desktopBottomPanelRef.current?.focus();
+      }}
       onMakeChoice={makeChoice}
       onStepBack={stepBack}
       onRun={handleRun}
@@ -2351,7 +2409,7 @@ export default function Editor() {
         autoFocusedCodePanel={autoFocusedCodePanel}
         setAutoFocusedCodePanel={setAutoFocusedCodePanel}
         editorPane={editorPane}
-        previewPane={previewPane}
+        renderPreviewPane={renderPreviewPane}
         mobileCodeTabLabel={mobileCodeTabLabel}
         mobileCodeTabMenu={mobileCodeTabMenu}
         problemsPane={problemsPane}
@@ -2360,8 +2418,9 @@ export default function Editor() {
         compactVariablesPane={compactVariablesPane}
         mobileProblemsPane={mobileProblemsPane}
         mobileVariablesPane={compactVariablesPane}
-        problemCount={errorCount + warningCount}
-        variableCount={variables.length}
+        errorCount={errorCount}
+        warningCount={warningCount}
+        variableCount={compileStatus === "error" ? null : variables.length}
         showVariablesInspector={preferences.showVariablesInspector}
         onHideSidePanelTab={handleHideSidePanelTab}
         onCreateCustomSnippet={handleCreateCustomSnippet}

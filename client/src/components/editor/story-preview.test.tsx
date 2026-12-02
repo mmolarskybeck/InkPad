@@ -187,11 +187,9 @@ describe("StoryPreview", () => {
       />
     );
 
-    const status = screen.getByRole("status", { name: /1 error/ });
-    expect(status).toHaveTextContent("1 error");
-    expect(screen.getByText("Showing the last successful run. Fix errors and run again to preview your changes.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 compile error. Showing the last successful run.");
     expect(screen.queryByRole("button", { name: "Re-run to update preview" })).not.toBeInTheDocument();
-    await userEvent.click(status);
+    await userEvent.click(screen.getByRole("button", { name: "View problems" }));
     expect(onViewProblems).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();
   });
@@ -206,8 +204,8 @@ describe("StoryPreview", () => {
     renderWithTooltips(
       <StoryPreview runtimeState={runtimeState} previewMode={previewMode} showHeader={showHeader} hasErrors errorCount={2} onMakeChoice={() => {}} onViewProblems={onViewProblems} />,
     );
-    expect(screen.getByText("Showing the last successful run. Fix errors and run again to preview your changes.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Problems" }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 compile errors. Showing the last successful run.");
+    await userEvent.click(screen.getByRole("button", { name: "View problems" }));
     expect(onViewProblems).toHaveBeenCalledOnce();
   });
 
