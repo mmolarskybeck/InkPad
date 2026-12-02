@@ -641,29 +641,34 @@
   line-height: 1.45;
 }
 
-/* Save feedback uses a fixed-width, CSS-only ellipsis so status changes never
-   shift the story title or toolbar actions. */
-.save-status-ellipsis {
-  display: inline-block;
-  width: 1.25em;
-  text-align: left;
+.save-status-spinner {
+  animation: save-status-spin 1000ms linear infinite;
 }
 
-.save-status-ellipsis::after {
-  content: "...";
-  animation: save-status-ellipsis 1.2s steps(1, end) infinite;
+@keyframes save-status-spin {
+  to { transform: rotate(360deg); }
 }
 
-@keyframes save-status-ellipsis {
-  0%, 33% { content: "."; }
-  34%, 66% { content: ".."; }
-  67%, 100% { content: "..."; }
+.save-status-check-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.save-status-check-path.is-animating {
+  stroke-dashoffset: 1;
+  animation: save-status-check-draw 480ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+@keyframes save-status-check-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .save-status-ellipsis::after {
+  .save-status-spinner,
+  .save-status-check-path.is-animating {
     animation: none;
-    content: "...";
+    stroke-dashoffset: 0;
   }
 }
 

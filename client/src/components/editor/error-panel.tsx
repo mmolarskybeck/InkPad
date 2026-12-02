@@ -123,6 +123,14 @@ export function ErrorPanel({
                     <span className="min-w-0 flex-1 font-mono text-[0.8125rem] leading-5">
                       <span className="mr-2 text-text-secondary">{formatLocation(error)}</span>
                       <span className="text-text-emphasis">{error.message}</span>
+                      {"hint" in error && error.hint && (
+                        <span className="mt-1 block text-text-secondary">
+                          {error.hint.message}
+                          <code className="block whitespace-pre-wrap break-words text-text-emphasis">
+                            {error.hint.example}
+                          </code>
+                        </span>
+                      )}
                     </span>
                   </button>
                   <Tooltip>

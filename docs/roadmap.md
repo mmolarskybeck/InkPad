@@ -20,7 +20,7 @@ Verified with the unit suite and `node scripts/verify-playable-export.mjs`: init
 
 ### P2: Error recovery and startup clarity
 
-- [ ] **Explain choices placed inline with prose.** Reproduce `The door creaks open. + [Go inside] -> inside`; add a contextual “Choices must start on their own line” hint and corrected example while preserving the compiler message and exact location. Check both reported diagnostics rather than matching only one message.
+- [x] **Explain choices placed inline with prose.** Problems and editor diagnostics show “Choices must start on their own line” with a split-line example. The original compiler message and location are preserved. The example line reproduces inkjs’s missing-target error, and variants cover the empty-divert and unexpected-text errors.
 - [ ] **Expose existing missing-target fixes through Problems.** Create-knot quick fixes already exist in the editor. Make relevant actions discoverable from the Problems workflow, building on Phase 3's mobile quick-fix sheet / Problems-panel fix buttons. Offer knot creation only for valid targets; creating a knot alone does not repair an inline choice.
 - [ ] **Investigate misleading startup empty states.** Reproduce in a fresh browser/profile with slow loading. Distinguish editor loading and pending story analysis from genuine “No knots yet” / “No variables declared” states; preserve intentional blank-project states. The transcript both describes an initial sample and reports an empty first screen, so the underlying cause remains unconfirmed.
 

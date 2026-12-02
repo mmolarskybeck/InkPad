@@ -9,6 +9,10 @@
 export interface InkCompilerMessage {
   fileId?: string;
   message: string;
+  hint?: {
+    message: string;
+    example: string;
+  };
   line?: number;
   column?: number;
   // "info" = inkjs Author/TODO message (ErrorType 0); not a compiler error.

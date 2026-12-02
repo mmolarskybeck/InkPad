@@ -1,4 +1,5 @@
 import * as ink from "inkjs/full";
+import { getInlineChoiceHint } from "@/inkLanguage/inlineChoiceHint";
 import type {
   CompilerCompileRequest,
   CompilerResponse,
@@ -40,7 +41,12 @@ export function compileInkProject(
         } else {
           type = "error";
         }
-        collectedErrors.push(normalizeInkCompilerMessage(message, type));
+        const diagnostic = normalizeInkCompilerMessage(message, type);
+        const diagnosticSource = files[diagnostic.fileId ?? entryFile];
+        const hint = typeof diagnosticSource === "string"
+          ? getInlineChoiceHint(diagnostic, diagnosticSource)
+          : undefined;
+        collectedErrors.push(hint ? { ...diagnostic, hint } : diagnostic);
       },
       new ink.JsonFileHandler(files),
     );

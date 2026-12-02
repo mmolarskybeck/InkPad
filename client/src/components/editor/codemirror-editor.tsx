@@ -348,6 +348,11 @@ function createThemeExtension(fontSize: number, isDark: boolean, isMobileLayout:
     ".cm-diagnostic-info": {
       borderLeftColor: "var(--accent-blue)",
     },
+    ".cm-diagnostic-example": {
+      display: "block",
+      whiteSpace: "pre-wrap",
+      overflowWrap: "anywhere",
+    },
     // Monaco-style wavy underlines instead of the default gradient strips.
     ".cm-lintRange": {
       backgroundImage: "none",

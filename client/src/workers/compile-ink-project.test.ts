@@ -130,6 +130,69 @@ describe("compileInkProject", () => {
     });
   });
 
+  it.each([
+    ["inside", "Divert target not found: '-> inside'", "-> inside"],
+    ["", "Empty diverts (->) are only valid on choices", "->"],
+    ["inside extra", "Expected end of line but saw 'extra'", "-> inside"],
+  ])("adds line-break guidance to the original compiler error for %j", (target, message, exampleDivert) => {
+    const fileId = "chapters/inline-choice.ink";
+    const source = readFixture("inline-choice.ink").replace("-> inside", `-> ${target}`.trimEnd());
+    const response = compileFixture("main.ink", {
+      "main.ink": `INCLUDE ${fileId}\n-> END`,
+      [fileId]: `\n${source}`,
+    });
+
+    expect(response).toMatchObject({
+      type: "compile-error",
+      errors: [{
+        fileId,
+        line: 2,
+        message,
+        type: "error",
+        hint: {
+          message: "Choices must start on their own line.",
+          example: `The door creaks open.\n+ [Go inside] ${exampleDivert}`,
+        },
+      }],
+    });
+  });
+
+  it("compiles the corrected example when its target exists", () => {
+    const fileId = "inline-choice.ink";
+    const initial = compileFixture(fileId);
+    expect(initial.type).toBe("compile-error");
+    if (initial.type !== "compile-error") return;
+
+    const { hint } = initial.errors[0];
+    expect(hint).toBeDefined();
+    const corrected = compileFixture(fileId, {
+      [fileId]: `${hint?.example}\n=== inside ===\n-> END`,
+    });
+    expect(corrected.type).toBe("compile-success");
+    if (corrected.type !== "compile-success") return;
+    const story = new Story(corrected.storyJson);
+    story.ContinueMaximally();
+    expect(story.currentChoices.map((choice) => choice.text)).toEqual(["Go inside"]);
+  });
+
+  it.each([
+    "One plus two is 1 + 2. -> inside",
+    "+ [Go inside] -> inside",
+    "The door creaks open. \\+ [Go inside] -> inside",
+    'She said "Open. + [Go inside] -> inside". -> inside',
+    "The door creaks /* + [Go inside] -> inside */ open. -> inside",
+    "The door creaks /*\nOpen. + [Go inside] -> inside\n*/ open. -> inside",
+    "The door creaks open. -> inside // + [Go inside] -> inside",
+  ])("leaves unrelated errors alone for %j", (source) => {
+    const response = compileFixture("main.ink", { "main.ink": source });
+
+    expect(response.type).toBe("compile-error");
+    if (response.type === "compile-error") {
+      expect(response.errors.length).toBeGreaterThan(0);
+      expect(response.errors.some((error) => error.hint)).toBe(false);
+    }
+  });
+
   it("snapshots normalized inkjs diagnostic messages from fixture programs", () => {
     const responses = [
       compileFixture("missing-divert-target.ink"),

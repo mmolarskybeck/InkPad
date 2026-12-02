@@ -6,6 +6,34 @@ import type { EditorDiagnostic } from "@/types/editor-diagnostic";
 import { toCodeMirrorDiagnostics } from "./diagnostics";
 
 describe("toCodeMirrorDiagnostics", () => {
+  it("renders additional context without changing the compiler message or range", () => {
+    const state = EditorState.create({ doc: "Opening\nOpen. + [Go inside] -> inside" });
+    const view = new EditorView({ state });
+    const hint = {
+      message: "Choices must start on their own line.",
+      example: "Open.\n+ [Go inside] -> inside",
+    };
+    const error: EditorDiagnostic = {
+      source: "inkjs",
+      fileId: "main.ink",
+      line: 2,
+      column: 7,
+      message: "Divert target not found: '-> inside'",
+      type: "error",
+    };
+    try {
+      const [original] = toCodeMirrorDiagnostics(state, [error]);
+      const [withHint] = toCodeMirrorDiagnostics(state, [{ ...error, hint }]);
+      expect(withHint).toMatchObject(original);
+      const rendered = withHint.renderMessage?.(view);
+      expect(rendered?.textContent).toContain(error.message);
+      expect(rendered?.textContent).toContain(hint.message);
+      expect(rendered?.querySelector("code")?.textContent).toBe(hint.example);
+    } finally {
+      view.destroy();
+    }
+  });
+
   it("filters lint diagnostics to the active file", () => {
     const state = EditorState.create({
       doc: "Line one\nLine two\n",

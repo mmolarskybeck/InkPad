@@ -360,6 +360,7 @@ export function toCodeMirrorDiagnostics(
       const to = Math.max(from, Math.min(lineNumberToOffset(state.doc, lineNumber, endColumn), line.to));
       const severity = getEditorDiagnosticSeverity(diagnostic);
       const actions = getDiagnosticActions(state, diagnostic, options);
+      const hint = "hint" in diagnostic ? diagnostic.hint : undefined;
 
       return {
         from,
@@ -367,6 +368,18 @@ export function toCodeMirrorDiagnostics(
         severity: severity === "hint" ? "hint" : severity,
         message: diagnostic.message,
         source: diagnostic.source,
+        ...(hint ? {
+          renderMessage(view) {
+            const doc = view.dom.ownerDocument;
+            const message = doc.createElement("span");
+            const example = doc.createElement("code");
+            message.append(diagnostic.message, doc.createElement("br"), hint.message);
+            example.className = "cm-diagnostic-example";
+            example.textContent = hint.example;
+            message.append(example);
+            return message;
+          },
+        } : {}),
         ...(actions ? { actions } : {}),
       };
     });

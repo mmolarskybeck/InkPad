@@ -68,6 +68,28 @@ describe("shared compiler worker lifecycle", () => {
     await expect(pending).resolves.toMatchObject({ requestId: "req-1" });
   });
 
+  it("preserves contextual guidance and the original location from the worker", async () => {
+    const { compileInkScript } = await import("./ink-compiler");
+    const pending = compileInkScript("Hello", "req-1");
+    const diagnostic = {
+      fileId: "chapters/opening.ink",
+      line: 2,
+      column: 4,
+      message: "Divert target not found: '-> inside'",
+      type: "error",
+      hint: {
+        message: "Choices must start on their own line.",
+        example: "Open.\n+ [Go inside] -> inside",
+      },
+    };
+    FakeWorker.instances[0].onmessage?.(new MessageEvent("message", {
+      data: { type: "compile-error", requestId: "req-1", errors: [diagnostic] },
+    }));
+
+    const result = await pending;
+    expect(result.errors).toEqual([diagnostic]);
+  });
+
   it("rejects pending compiles on crash and creates a fresh worker next time", async () => {
     const { compileInkScript } = await import("./ink-compiler");
     const pending = compileInkScript("Hello", "req-1");

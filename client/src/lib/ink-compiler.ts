@@ -18,6 +18,7 @@ export interface InkCompilerError {
   line: number;
   column?: number;
   message: string;
+  hint?: InkCompilerMessage["hint"];
   // "info" = inkjs Author/TODO message; shown in the Problems panel but not
   // counted as an error or warning and not blocking export.
   type: "error" | "warning" | "info";
@@ -305,6 +306,7 @@ function normalizeCompilerMessage(message?: InkCompilerMessage): InkCompilerErro
     column: message.column ?? parsed.column,
     fileId: message.fileId ?? parsed.fileId,
     message: parsed.message, // Use the cleaned message
+    ...(message.hint ? { hint: message.hint } : {}),
     type: message.type || parsed.type,
   };
 }
