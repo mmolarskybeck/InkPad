@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { forwardRef, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,6 @@ import { Archive, CircleAlert, CircleCheckBig, CirclePause, ChevronDown, Clock, 
 import type { ShortcutKey } from "@/lib/keyboard-shortcuts";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { StoryExportMenu } from "./story-export-menu";
-import { PlayableHtmlExportDialog } from "./playable-html-export-dialog";
 import type { StoredInkDocument } from "@/lib/file-operations";
 import { tryParseInkProject } from "@/lib/ink-project";
 import type {
@@ -40,6 +39,12 @@ import type {
   StoryHtmlExportResult,
 } from "@/features/export/html-export-options";
 import type { StoryMetadata, ThemeName } from "@/lib/tag-interpreter";
+
+const LazyPlayableHtmlExportDialog = lazy(() =>
+  import("./playable-html-export-dialog").then((module) => ({
+    default: module.PlayableHtmlExportDialog,
+  })),
+);
 
 
 /** Inline expand/collapse row for the mobile menu. Items render in the drawer, not a popover. */
@@ -220,6 +225,9 @@ export function TopMenu({
   const [isMobileExportOpen, setIsMobileExportOpen] = useState(false);
   const [isMobileOpenOpen, setIsMobileOpenOpen] = useState(false);
   const [isHtmlExportOpen, setIsHtmlExportOpen] = useState(false);
+  // The dialog's code loads on first open, then stays mounted so it can animate closed.
+  const [hasOpenedHtmlExport, setHasOpenedHtmlExport] = useState(false);
+  if (isHtmlExportOpen && !hasOpenedHtmlExport) setHasOpenedHtmlExport(true);
   const [isSaveDetailsOpen, setIsSaveDetailsOpen] = useState(false);
   const skipSaveDetailsFocusRestoreRef = useRef(false);
   const autoOpenedSaveDetailsRef = useRef(false);
@@ -974,7 +982,9 @@ export function TopMenu({
         </Sheet>
       </div>
       )}
-      <PlayableHtmlExportDialog
+      {hasOpenedHtmlExport && (
+      <Suspense fallback={null}>
+      <LazyPlayableHtmlExportDialog
         open={isHtmlExportOpen}
         metadata={exportMetadata}
         savedOptions={savedHtmlExport}
@@ -988,6 +998,8 @@ export function TopMenu({
         onSetFileTheme={onSetFileTheme}
         onStoryTypefaceChange={onStoryTypefaceChange}
       />
+      </Suspense>
+      )}
     </div>
   );
 }

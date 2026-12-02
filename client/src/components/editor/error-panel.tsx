@@ -11,6 +11,8 @@ import {
 interface ErrorPanelProps {
   errors: EditorDiagnostic[];
   compileStatus: CompileStatus;
+  /** True before the first compile result: an empty list is not yet "No problems". */
+  pending?: boolean;
   onErrorClick: (error: EditorDiagnostic) => void;
   showHeader?: boolean;
   showCompactStatus?: boolean;
@@ -54,6 +56,7 @@ function CompilingIndicator() {
 export function ErrorPanel({
   errors,
   compileStatus,
+  pending = false,
   onErrorClick,
   showHeader = true,
   showCompactStatus = true,
@@ -98,7 +101,11 @@ export function ErrorPanel({
       )}
 
       <div className="flex-1 overflow-auto bg-editor-bg">
-        {errors.length === 0 ? (
+        {errors.length === 0 && pending ? (
+          <div className="flex h-full min-h-[6rem] items-center justify-center gap-2 p-4 text-[0.875rem] text-text-secondary" role="status">
+            Checking for problems…
+          </div>
+        ) : errors.length === 0 ? (
           <div className="flex h-full min-h-[6rem] items-center justify-center gap-2 p-4 text-[0.875rem] text-text-secondary">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
             No problems

@@ -198,11 +198,16 @@ export async function compileInkScript(
     };
   }
 
+  // Fetch the runtime while the worker compiles instead of after it. Errors are
+  // swallowed here; the await below retries, so a failed download can't stand
+  // in for the compiler's own diagnostics.
+  void loadInkRuntime().catch(() => {});
+
   try {
     const response = await compileInkViaWorker(input, requestId);
     const compiledJson = response.storyJson;
     const storyData = normalizeStoryJson(compiledJson);
-    const { Story } = await import("inkjs");
+    const { Story } = await loadInkRuntime();
     const runtimeStory = new Story(storyData);
     return {
       requestId,
@@ -224,6 +229,19 @@ export async function compileInkScript(
       knots: extractKnots(combinedSource),
     };
   }
+}
+
+let inkRuntimePromise: Promise<typeof import("inkjs")> | null = null;
+
+function loadInkRuntime(): Promise<typeof import("inkjs")> {
+  if (!inkRuntimePromise) {
+    const attempt = import("inkjs");
+    inkRuntimePromise = attempt;
+    attempt.catch(() => {
+      if (inkRuntimePromise === attempt) inkRuntimePromise = null;
+    });
+  }
+  return inkRuntimePromise;
 }
 
 export function createSingleFileCompileInput(

@@ -23,7 +23,6 @@ import {
   type MobileTab,
 } from "@/components/editor/editor-workspace";
 import { InsertPalette } from "@/components/editor/insert-palette";
-import { CustomSnippetDialog } from "@/components/editor/custom-snippet-dialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -120,6 +119,12 @@ import {
 const LazyCodeMirrorEditor = lazy(() =>
   loadCodeMirrorEditor().then((module) => ({
     default: module.CodeMirrorEditor,
+  })),
+);
+
+const LazyCustomSnippetDialog = lazy(() =>
+  import("@/components/editor/custom-snippet-dialog").then((module) => ({
+    default: module.CustomSnippetDialog,
   })),
 );
 
@@ -495,6 +500,9 @@ export default function Editor() {
     open: false,
   });
   const [customSnippetToDelete, setCustomSnippetToDelete] = useState<CustomSnippet | null>(null);
+  // Loads the snippet dialog's code on first open, then keeps it mounted so it can animate closed.
+  const [hasOpenedCustomSnippetDialog, setHasOpenedCustomSnippetDialog] = useState(false);
+  if (customSnippetDialog.open && !hasOpenedCustomSnippetDialog) setHasOpenedCustomSnippetDialog(true);
   const [insertPaletteOpen, setInsertPaletteOpen] = useState(false);
   // Desktop "focus mode": a collapsed panel switches the workspace to the simplified
   // tab layout shared with mobile. Cleared when the window narrows into true mobile.
@@ -584,15 +592,16 @@ export default function Editor() {
     runtimeState,
     errors,
     variables,
-    knots,
     isRunning,
     compileStatus,
+    hasCompileResult,
     parsedGlobalTags,
     runStory,
     restartStory,
     makeChoice,
     stepBack,
     compileLive,
+    compileInitial,
     commitLiveCompile,
     setPreviewVisible,
     compileNow,
@@ -999,22 +1008,36 @@ export default function Editor() {
     fileName: localSaveFileName
   });
 
-  // Compile the Ink source on initial load
+  // Compile the Ink source on initial load, without the typing idle timer.
+  // Desktop waits for the CodeMirror chunk so the compiler worker and inkjs
+  // downloads don't compete with the source becoming visible; phones open on
+  // the preview, so they compile as soon as the workspace has painted.
   useEffect(() => {
     if (!currentProject.entryFile) return;
 
+    let cancelled = false;
+    let frameId: number | null = null;
     let timeoutId: number | null = null;
-    const frameId = window.requestAnimationFrame(() => {
-      timeoutId = window.setTimeout(() => {
-        compileLive(getProjectCompileInput(currentProject));
-      }, 0);
-    });
+    const scheduleCompile = () => {
+      if (cancelled) return;
+      frameId = window.requestAnimationFrame(() => {
+        timeoutId = window.setTimeout(() => {
+          if (!cancelled) compileInitial(getProjectCompileInput(getLiveProject()));
+        }, 0);
+      });
+    };
+
+    if (isPhoneViewport()) {
+      scheduleCompile();
+    } else {
+      // A failed chunk load still compiles; the editor shows its own error.
+      loadCodeMirrorEditor().then(scheduleCompile, scheduleCompile);
+    }
 
     return () => {
-      window.cancelAnimationFrame(frameId);
-      if (timeoutId !== null) {
-        window.clearTimeout(timeoutId);
-      }
+      cancelled = true;
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only run on initial load
@@ -1727,6 +1750,13 @@ export default function Editor() {
   const projectVariables = useMemo(() => (
     projectSymbolTables.flatMap(({ table }) => table.variables)
   ), [projectSymbolTables]);
+  // The knot navigator reads source, not the last compile, so it is ready on
+  // first paint and lists knots in files that currently fail to compile.
+  const projectKnotNames = useMemo(() => (
+    Array.from(new Set(
+      projectSymbols.filter((symbol) => symbol.kind === "knot").map((symbol) => symbol.name),
+    ))
+  ), [projectSymbols]);
   const editorDiagnostics = useMemo<EditorDiagnostic[]>(() => ([
     ...errors.map((error) => adaptCompilerDiagnostic({
       ...error,
@@ -2013,10 +2043,13 @@ export default function Editor() {
     />
   );
 
+  // Until the first compile lands, empty analysis means "not checked yet".
+  const analysisPending = !hasCompileResult;
   const problemsPane = (
     <ErrorPanel
       errors={editorDiagnostics}
       compileStatus={compileStatus}
+      pending={analysisPending}
       onErrorClick={handleErrorClick}
     />
   );
@@ -2025,6 +2058,7 @@ export default function Editor() {
     <ErrorPanel
       errors={editorDiagnostics}
       compileStatus={compileStatus}
+      pending={analysisPending}
       onErrorClick={handleErrorClick}
       showHeader={false}
       showCompactStatus={false}
@@ -2035,13 +2069,14 @@ export default function Editor() {
     <ErrorPanel
       errors={editorDiagnostics}
       compileStatus={compileStatus}
+      pending={analysisPending}
       onErrorClick={handleErrorClick}
       showHeader={false}
     />
   );
 
-  const variablesPane = <VariableInspector variables={variables} compileFailed={compileStatus === "error"} />;
-  const compactVariablesPane = <VariableInspector variables={variables} showHeader={false} compileFailed={compileStatus === "error"} />;
+  const variablesPane = <VariableInspector variables={variables} pending={analysisPending} compileFailed={compileStatus === "error"} />;
+  const compactVariablesPane = <VariableInspector variables={variables} showHeader={false} pending={analysisPending} compileFailed={compileStatus === "error"} />;
 
 
   useEffect(() => {
@@ -2081,7 +2116,7 @@ export default function Editor() {
       )}
       <TopMenu
         title={currentProject.name}
-        knots={knots}
+        knots={projectKnotNames}
         onNew={handleNew}
         onNewFile={handleAddProjectFile}
         onOpen={handleOpenFromDisk}
@@ -2256,7 +2291,9 @@ export default function Editor() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <CustomSnippetDialog
+      {hasOpenedCustomSnippetDialog && (
+      <Suspense fallback={null}>
+      <LazyCustomSnippetDialog
         open={customSnippetDialog.open}
         mode={customSnippetDialog.open ? customSnippetDialog.mode : "create"}
         initialValue={
@@ -2271,6 +2308,8 @@ export default function Editor() {
         }}
         onSubmit={handleSubmitCustomSnippet}
       />
+      </Suspense>
+      )}
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => {
         if (!open) {
@@ -2420,7 +2459,7 @@ export default function Editor() {
         mobileVariablesPane={compactVariablesPane}
         errorCount={errorCount}
         warningCount={warningCount}
-        variableCount={compileStatus === "error" ? null : variables.length}
+        variableCount={analysisPending || compileStatus === "error" ? null : variables.length}
         showVariablesInspector={preferences.showVariablesInspector}
         onHideSidePanelTab={handleHideSidePanelTab}
         onCreateCustomSnippet={handleCreateCustomSnippet}

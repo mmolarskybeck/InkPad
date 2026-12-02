@@ -1,5 +1,6 @@
 // vite.config.ts
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import type { OutputBundle, OutputChunk } from "rollup";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import packageJson from "./package.json";
@@ -7,6 +8,55 @@ import packageJson from "./package.json";
 const isStackblitz =
   process.env.STACKBLITZ === "true" ||
   (process.env.HOSTNAME ?? "").endsWith(".webcontainer.io");
+
+/**
+ * Desktop opens on the code editor, a lazy chunk the app would otherwise
+ * request only after React mounts. This lists that chunk and its imports
+ * (minus what the entry already loads) in a <meta> tag, which the inline
+ * script at the end of index.html's <body> turns into modulepreloads. The URLs
+ * live in the meta tag, not the script, so its CSP hash stays fixed.
+ */
+function desktopEditorPreload(): Plugin {
+  const closure = (bundle: OutputBundle, start: OutputChunk) => {
+    const seen = new Set<string>();
+    const visit = (fileName: string) => {
+      if (seen.has(fileName)) return;
+      seen.add(fileName);
+      const chunk = bundle[fileName];
+      if (chunk?.type === "chunk") chunk.imports.forEach(visit);
+    };
+    visit(start.fileName);
+    return seen;
+  };
+
+  return {
+    name: "inkpad-desktop-editor-preload",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, ctx) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        const chunks = Object.values(bundle).filter((item): item is OutputChunk => item.type === "chunk");
+        const editorChunk = chunks.find((chunk) => chunk.facadeModuleId?.endsWith("/components/editor/codemirror-editor.tsx"));
+        const entryChunk = chunks.find((chunk) => chunk.isEntry);
+        if (!editorChunk || !entryChunk) {
+          throw new Error("[inkpad-desktop-editor-preload] could not find the editor or entry chunk");
+        }
+        const alreadyLoaded = closure(bundle, entryChunk);
+        const files = [...closure(bundle, editorChunk)].filter((fileName) => !alreadyLoaded.has(fileName));
+        return {
+          html,
+          tags: [{
+            tag: "meta",
+            attrs: { name: "inkpad-desktop-preload", content: files.map((fileName) => `/${fileName}`).join(" ") },
+            injectTo: "head-prepend",
+          }],
+        };
+      },
+    },
+  };
+}
 
 const devServerPort = Number(process.env.PORT) || 2173;
 const previewServerPort = Number(process.env.PREVIEW_PORT) || 3173;
@@ -76,6 +126,7 @@ export default defineConfig({
 
   plugins: [
     react({ jsxRuntime: "automatic" }),
+    desktopEditorPreload(),
   ],
 
   test: {
@@ -93,6 +144,10 @@ export default defineConfig({
         output: {
           manualChunks(id) {
             if (id.includes("vite/preload-helper")) return "vendor";
+            // Rollup's shared CommonJS interop helper. Left alone it lands in
+            // whichever CJS package's chunk claims it first (file-saver), and
+            // React's import of it drags that chunk into the initial load.
+            if (id.includes("commonjsHelpers")) return "vendor";
             if (id.includes("node_modules")) {
               if (id.includes("/inkjs/")) return "inkjs";
               if (id.includes("/@codemirror/") || id.includes("/@lezer/")) return "codemirror-vendor";

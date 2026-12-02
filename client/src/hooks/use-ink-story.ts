@@ -90,6 +90,8 @@ export function useInkStory() {
   const [isRunning, setIsRunning] = useState(false);
   const [isCompiling, setIsCompiling] = useState(false);
   const [compileStatus, setCompileStatus] = useState<CompileStatus>('idle');
+  /** False until the first compile result lands, so panels can show "checking" instead of an empty result. */
+  const [hasCompileResult, setHasCompileResult] = useState(false);
   const [parsedGlobalTags, setParsedGlobalTags] = useState<ParsedGlobalTags>(() => parseGlobalTags([]));
   const [restoreNotice, setRestoreNotice] = useState<ReplayFailure | null>(null);
   /** With `jump-missing`: the knot the writer had jumped to, for the notice copy. */
@@ -233,6 +235,7 @@ export function useInkStory() {
       })),
     ]);
     setKnots(result.knots);
+    setHasCompileResult(true);
     const hasCompilerError = result.errors.some((error) => error.type === 'error');
     const hasWarning = tagWarnings.length > 0
       || result.errors.some((error) => error.type === 'warning');
@@ -363,6 +366,16 @@ export function useInkStory() {
       livePendingSourceRef.current = null;
       dispatchLiveCompile(inkSource);
     }, LIVE_COMPILE_IDLE_MS);
+  }, [clearLiveTimer, dispatchLiveCompile]);
+
+  /**
+   * The first compile after load. Skips the idle timer: nobody is typing, and
+   * the preview and analysis panels are waiting on it.
+   */
+  const compileInitial = useCallback((inkSource: CompileSource) => {
+    clearLiveTimer();
+    livePendingSourceRef.current = null;
+    dispatchLiveCompile(inkSource);
   }, [clearLiveTimer, dispatchLiveCompile]);
 
   const flushLiveCompile = useCallback(() => {
@@ -535,6 +548,10 @@ export function useInkStory() {
   const jumpToKnot = useCallback((knotName: string) => {
     const runtimeStory = activeRuntimeStoryRef.current;
     if (!runtimeStory || !isRunning) return;
+    // The knot list comes from source, so it can name a knot the running story
+    // lacks (edited since the last good compile, or outside the include tree).
+    // Source navigation already happened; leave the preview where it is.
+    if (!runtimeStory.KnotContainerWithName(knotName)) return;
     try {
       runtimeStory.ChoosePathString(knotName);
       draftRef.current = createDraft();
@@ -563,6 +580,7 @@ export function useInkStory() {
     isRunning,
     isCompiling,
     compileStatus,
+    hasCompileResult,
     parsedGlobalTags,
     restoreNotice,
     restoreNoticeKnot,
@@ -573,6 +591,7 @@ export function useInkStory() {
     makeChoice,
     stepBack,
     compileLive,
+    compileInitial,
     commitLiveCompile,
     setPreviewVisible,
     compileNow,

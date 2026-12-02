@@ -207,5 +207,23 @@
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // Desktop opens on the code editor: start its chunks (listed by the
+      // build in a meta tag, see vite.config.ts) without waiting for React.
+      // An inline script after the stylesheet runs only once that CSS has
+      // loaded, so this never competes with the skeleton's first paint.
+      // Phones open on the preview and skip it.
+      (function () {
+        var preload = document.querySelector('meta[name="inkpad-desktop-preload"]');
+        if (!preload || !preload.content || !window.matchMedia || window.matchMedia("(max-width: 768px)").matches) return;
+        preload.content.split(" ").forEach(function (href) {
+          var link = document.createElement("link");
+          link.rel = "modulepreload";
+          link.crossOrigin = "anonymous";
+          link.href = href;
+          document.head.appendChild(link);
+        });
+      })();
+    </script>
 </body>
 </html>
