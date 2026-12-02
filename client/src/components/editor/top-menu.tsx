@@ -1,4 +1,4 @@
-import { forwardRef, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { forwardRef, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ import { Archive, CircleAlert, CircleCheckBig, CirclePause, ChevronDown, Clock, 
 import type { ShortcutKey } from "@/lib/keyboard-shortcuts";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { StoryExportMenu } from "./story-export-menu";
+import { lazyDialog } from "./dialog-load-error";
 import type { StoredInkDocument } from "@/lib/file-operations";
 import { tryParseInkProject } from "@/lib/ink-project";
 import type {
@@ -40,10 +41,9 @@ import type {
 } from "@/features/export/html-export-options";
 import type { StoryMetadata, ThemeName } from "@/lib/tag-interpreter";
 
-const LazyPlayableHtmlExportDialog = lazy(() =>
-  import("./playable-html-export-dialog").then((module) => ({
-    default: module.PlayableHtmlExportDialog,
-  })),
+const LazyPlayableHtmlExportDialog = lazyDialog(
+  async () => (await import("./playable-html-export-dialog")).PlayableHtmlExportDialog,
+  "Could not open HTML export",
 );
 
 

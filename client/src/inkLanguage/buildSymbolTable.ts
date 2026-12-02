@@ -13,20 +13,27 @@ import type {
 } from "./inkSymbols";
 
 // --- Scan patterns ---
-// Check FUNCTION_KNOT_RE before KNOT_RE: both start with ={2,}, but function
-// knots carry the `function` keyword and must be excluded from divert targets.
+// Match inkjs's identifier ranges without loading the compiler into the scanner.
+// Ink allows leading digits as long as the identifier is not entirely numeric.
+const INK_NAME_CHARACTERS = [
+  "A-Za-z_\\u0080-\\u024F", // Latin
+  "\\u0370-\\u0373\\u0376-\\u0377\\u0386\\u0388-\\u038A\\u038C\\u038E-\\u03A1\\u03A3-\\u03FF", // Greek
+  "\\u0400-\\u0481\\u048A-\\u04FF", // Cyrillic
+  "\\u0531-\\u0556\\u0561-\\u0587\\u058F", // Armenian
+  "\\u0590-\\u05FF\\u0600-\\u06FF", // Hebrew and Arabic
+  "\\u4E00-\\u9FFF\\uAC00-\\uD7AF", // Chinese and Korean
+].join("");
+const INK_NAME = `(?=[0-9]*[${INK_NAME_CHARACTERS}])[0-9${INK_NAME_CHARACTERS}]+`;
+const FLOW_PARAMETERS = String.raw`[ \t]*(\([^=]*?\))?`;
 
-/** `=== function name(...)` — function knot declaration. */
-const FUNCTION_KNOT_RE = /^\s*={2,}\s+function\s+([a-zA-Z_]\w*)\s*(\([^=]*?\))?/;
-
-/** `=== name` — regular knot, `function` keyword excluded via negative lookahead. */
-const KNOT_RE = /^\s*={2,}\s+(?!function\b)([a-zA-Z_]\w*)\s*(\([^=]*?\))?/;
+/** Regular and function knots both begin with two or more equals signs. */
+const KNOT_RE = new RegExp(String.raw`^[ \t]*={2,}[ \t]*(?:(function)[ \t]+)?(${INK_NAME})${FLOW_PARAMETERS}`);
 
 /**
  * `= name` — stitch. The `(?!=)` prevents matching `==` or `===` (which start
  * with `=` but are immediately followed by another `=`).
  */
-const STITCH_RE = /^\s*=(?!=)\s+([a-zA-Z_]\w*)\s*(\([^=]*?\))?/;
+const STITCH_RE = new RegExp(String.raw`^[ \t]*=(?!=)[ \t]*(${INK_NAME})${FLOW_PARAMETERS}`);
 
 /** Lines that open a block comment (simplified: assumes `/*` is near line start). */
 const BLOCK_COMMENT_OPEN_RE = /^\s*\/\*/;
@@ -163,31 +170,14 @@ export function buildSymbolTable(source: string, fileId: string): SymbolTableRes
       continue;
     }
 
-    // --- Function knot (must precede KNOT_RE check) ---
-    const fnMatch = line.match(FUNCTION_KNOT_RE);
-    if (fnMatch) {
-      const name = fnMatch[1];
-      symbols.push({
-        name,
-        kind: "function",
-        hasParameters: Boolean(fnMatch[2]),
-        path: name,
-        fileId,
-        range: makeRange(lineNumber, line),
-      });
-      currentKnotPath = name;
-      seenFirstDeclaration = true;
-      continue;
-    }
-
-    // --- Regular knot ---
+    // --- Regular or function knot ---
     const knotMatch = line.match(KNOT_RE);
-    if (knotMatch) {
-      const name = knotMatch[1];
+    if (knotMatch && (knotMatch[1] || knotMatch[2] !== "function")) {
+      const [, functionKeyword, name, parameters] = knotMatch;
       symbols.push({
         name,
-        kind: "knot",
-        hasParameters: Boolean(knotMatch[2]),
+        kind: functionKeyword ? "function" : "knot",
+        hasParameters: Boolean(parameters),
         path: name,
         fileId,
         range: makeRange(lineNumber, line),

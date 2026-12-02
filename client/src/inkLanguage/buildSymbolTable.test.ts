@@ -70,6 +70,36 @@ VAR x = 0
     expect(names).toEqual(["intro", "bedroom"]);
     expect(symbols.every((s) => s.kind === "knot")).toBe(true);
   });
+
+  it("indexes compact headings and preserves full Ink names and locations", () => {
+    const source = [
+      "===room===",
+      "= alcove",
+      "== café ==",
+      "===入口===",
+      "=2階",
+      "=== 123room(item)",
+      "===functioné===",
+      "===function écho(x)===",
+      "=== 123 ===",
+      "===function===",
+    ].join("\n");
+    const { symbols, hasTopLevelContent } = buildSymbolTable(source, "chapters.ink");
+
+    expect(hasTopLevelContent).toBe(false);
+    expect(symbols.map(({ path, kind, hasParameters, range }) => (
+      [path, kind, hasParameters, range.startLineNumber]
+    ))).toEqual([
+      ["room", "knot", false, 1],
+      ["room.alcove", "stitch", false, 2],
+      ["café", "knot", false, 3],
+      ["入口", "knot", false, 4],
+      ["入口.2階", "stitch", false, 5],
+      ["123room", "knot", true, 6],
+      ["functioné", "knot", false, 7],
+      ["écho", "function", true, 8],
+    ]);
+  });
 });
 
 describe("buildSymbolTable — stitch scanning", () => {

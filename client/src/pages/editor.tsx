@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Ref } from "react";
 import { TopMenu } from "@/components/editor/top-menu";
 import type {
@@ -45,6 +45,7 @@ import { useEditorSourceBuffer } from "@/hooks/use-editor-source-buffer";
 import { useEditorDocumentActions } from "@/hooks/use-editor-document-actions";
 import { useSaveErrorToast } from "@/hooks/use-save-error-toast";
 import { toast } from "sonner";
+import { lazyDialog } from "@/components/editor/dialog-load-error";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMobileKeyboardInset } from "@/hooks/use-mobile-keyboard-inset";
 import { usePreferences } from "@/components/preferences-provider";
@@ -122,10 +123,9 @@ const LazyCodeMirrorEditor = lazy(() =>
   })),
 );
 
-const LazyCustomSnippetDialog = lazy(() =>
-  import("@/components/editor/custom-snippet-dialog").then((module) => ({
-    default: module.CustomSnippetDialog,
-  })),
+const LazyCustomSnippetDialog = lazyDialog(
+  async () => (await import("@/components/editor/custom-snippet-dialog")).CustomSnippetDialog,
+  "Could not open the snippet editor",
 );
 
 const LazySettingsSheet = lazy(() =>
@@ -839,6 +839,10 @@ export default function Editor() {
     const activeSource = editorRef.current?.getValue() ?? currentDocument.source;
     return withProjectFileSource(currentProject, activeFileId, activeSource);
   }, [activeFileId, currentDocument.source, currentProject]);
+  const getLiveProjectRef = useRef(getLiveProject);
+  useLayoutEffect(() => {
+    getLiveProjectRef.current = getLiveProject;
+  }, [getLiveProject]);
 
   // One save path for every project size: serialize the given project and save
   // it under its computed storage key (rename-aware via persistSaveContent).
@@ -1013,8 +1017,6 @@ export default function Editor() {
   // downloads don't compete with the source becoming visible; phones open on
   // the preview, so they compile as soon as the workspace has painted.
   useEffect(() => {
-    if (!currentProject.entryFile) return;
-
     let cancelled = false;
     let frameId: number | null = null;
     let timeoutId: number | null = null;
@@ -1022,7 +1024,9 @@ export default function Editor() {
       if (cancelled) return;
       frameId = window.requestAnimationFrame(() => {
         timeoutId = window.setTimeout(() => {
-          if (!cancelled) compileInitial(getProjectCompileInput(getLiveProject()));
+          if (!cancelled) {
+            compileInitial(() => getProjectCompileInput(getLiveProjectRef.current()));
+          }
         }, 0);
       });
     };
@@ -1039,8 +1043,7 @@ export default function Editor() {
       if (frameId !== null) window.cancelAnimationFrame(frameId);
       if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Only run on initial load
+  }, [compileInitial]);
 
   const handleSourceChange = useCallback((newSource: string) => {
     if (newSource === currentDocument.source) return;
@@ -1573,7 +1576,7 @@ export default function Editor() {
     for (const fileId of getSortedProjectFileIds(liveProject)) {
       const symbol = buildSymbolTable(getProjectFileSource(liveProject, fileId), fileId)
         .symbols
-        .find((item) => item.path === knotName || item.name === knotName);
+        .find((item) => item.kind === "knot" && item.name === knotName);
       if (symbol) {
         switchToProjectFile(fileId, { line: symbol.range.startLineNumber });
         break;

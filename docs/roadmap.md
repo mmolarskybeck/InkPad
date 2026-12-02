@@ -72,6 +72,7 @@ Verified with the unit suite and `node scripts/verify-playable-export.mjs`: init
 - [x] Add About links and preference reset behavior
 - [x] Add preference migration/default tests
 - [x] Verify keyboard navigation, focus behavior, and responsive settings layout
+- [ ] **Improve text contrast in the editor workspace.** The December 2, 2026 desktop PageSpeed report flagged Run labels, CodeMirror keywords, strings, and numbers, and string, number, and boolean values in Variables. Check the rendered colors in each theme, including active-line and button interaction states, against WCAG AA (4.5:1 for normal text).
 - [ ] Complete manual screen-reader verification
 
 ## Phase 2: Preview modes

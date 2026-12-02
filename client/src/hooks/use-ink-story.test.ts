@@ -804,6 +804,48 @@ describe("useInkStory live compile scheduling", () => {
     });
   }
 
+  it("dispatches the initial compile immediately when no compile was requested", async () => {
+    const pending = deferredCompile();
+    const { result } = renderHook(() => useInkStory());
+
+    act(() => result.current.compileInitial(() => "Startup"));
+    expect(compileInkScript).toHaveBeenCalledExactlyOnceWith("Startup", expect.any(String));
+    act(() => pending[0].resolve());
+    await flush();
+  });
+
+  it("preserves the project opened before a delayed startup compile", async () => {
+    const pending = deferredCompile();
+    const { result } = renderHook(() => useInkStory());
+    const project = {
+      entryFile: "main.ink",
+      files: { "main.ink": "INCLUDE chapter.ink", "chapter.ink": "Opened project\n-> END" },
+    };
+    const getStartupSource = vi.fn(() => "Startup");
+
+    act(() => result.current.compileLive(project));
+    act(() => result.current.compileInitial(getStartupSource));
+    expect(getStartupSource).not.toHaveBeenCalled();
+    expect(compileInkScript).not.toHaveBeenCalled();
+
+    await act(async () => { vi.advanceTimersByTime(1600); });
+    expect(compileInkScript).toHaveBeenCalledExactlyOnceWith(project, expect.any(String));
+    act(() => pending[0].resolve());
+    await flush();
+  });
+
+  it("skips a delayed startup compile after an explicit Run", async () => {
+    const pending = deferredCompile();
+    const { result } = renderHook(() => useInkStory());
+
+    act(() => { void result.current.compileNow("Run source"); });
+    act(() => result.current.compileInitial(() => "Startup"));
+    act(() => pending[0].resolve());
+    await flush();
+
+    expect(compileInkScript).toHaveBeenCalledExactlyOnceWith("Run source", expect.any(String));
+  });
+
   it("compiles at once on a commit signal, otherwise after the idle wait", async () => {
     const pending = deferredCompile();
     const { result } = renderHook(() => useInkStory());

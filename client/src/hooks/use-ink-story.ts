@@ -357,8 +357,10 @@ export function useInkStory() {
 
   const livePendingSourceRef = useRef<CompileSource | null>(null);
   const previewVisibleRef = useRef(true);
+  const compileRequestedRef = useRef(false);
 
   const compileLive = useCallback((inkSource: CompileSource) => {
+    compileRequestedRef.current = true;
     clearLiveTimer();
     livePendingSourceRef.current = inkSource;
     liveTimerRef.current = setTimeout(() => {
@@ -370,13 +372,14 @@ export function useInkStory() {
 
   /**
    * The first compile after load. Skips the idle timer: nobody is typing, and
-   * the preview and analysis panels are waiting on it.
+   * the preview and analysis panels are waiting on it. If a newer compile
+   * was requested while startup was deferred, let that request proceed.
    */
-  const compileInitial = useCallback((inkSource: CompileSource) => {
-    clearLiveTimer();
-    livePendingSourceRef.current = null;
-    dispatchLiveCompile(inkSource);
-  }, [clearLiveTimer, dispatchLiveCompile]);
+  const compileInitial = useCallback((getInkSource: () => CompileSource) => {
+    if (compileRequestedRef.current) return;
+    compileRequestedRef.current = true;
+    dispatchLiveCompile(getInkSource());
+  }, [dispatchLiveCompile]);
 
   const flushLiveCompile = useCallback(() => {
     const pending = livePendingSourceRef.current;
@@ -406,6 +409,7 @@ export function useInkStory() {
   }, [clearLiveTimer, clearStatusTimer]);
 
   const compileNow = useCallback(async (inkSource: CompileSource, options: CompileOptions = { restoreRunningSession: false }) => {
+    compileRequestedRef.current = true;
     // An explicit Run compiles the latest source; anything waiting is obsolete.
     clearLiveTimer();
     liveWaitingRef.current = null;
