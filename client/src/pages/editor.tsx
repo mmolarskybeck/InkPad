@@ -424,9 +424,26 @@ export default function Editor() {
     startupStateRef.current = getStartupState();
   }
 
+  const [isFirstVisit] = useState(() => {
+    try {
+      return window.localStorage.getItem("inkpad/editor-visited") !== "true";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (!isFirstVisit) return;
+    try {
+      window.localStorage.setItem("inkpad/editor-visited", "true");
+    } catch {
+      // The welcome heading is optional when browser storage is unavailable.
+    }
+  }, [isFirstVisit]);
+
   const [storageAvailable] = useState(() => FileOperations.checkAvailability().available);
   const [storageWarningDismissed, setStorageWarningDismissed] = useState(false);
-  const [openStorageDetailsSignal, setOpenStorageDetailsSignal] = useState(0);
+  const [storageDetailsRequest, setStorageDetailsRequest] = useState({ signal: 0, userInitiated: false });
   const [saveErrorDetails, setSaveErrorDetails] = useState<{ filename: string; projectId: string; message: string } | null>(null);
   const meaningfulEditProjectIdRef = useRef<string | null>(null);
   const latestSaveSnapshotRef = useRef<{ filename: string; content: string; projectId: string } | null>(null);
@@ -710,7 +727,7 @@ export default function Editor() {
         alreadySeen,
       })) {
         window.localStorage.setItem(storagePromptKey, "1");
-        setOpenStorageDetailsSignal((signal) => signal + 1);
+        setStorageDetailsRequest(({ signal }) => ({ signal: signal + 1, userInitiated: false }));
       }
     } catch {
       // Storage prompts are optional when browser storage is unavailable.
@@ -1916,6 +1933,8 @@ export default function Editor() {
   const previewPane = (
     <StoryPreview
       runtimeState={runtimeState}
+      isFirstVisit={isFirstVisit}
+      onOpenStorageDetails={() => setStorageDetailsRequest(({ signal }) => ({ signal: signal + 1, userInitiated: true }))}
       restoreNotice={restoreNotice}
       restoreNoticeKnot={restoreNoticeKnot}
       onDismissRestoreNotice={dismissRestoreNotice}
@@ -2034,7 +2053,8 @@ export default function Editor() {
         hasMultipleFiles={hasMultipleProjectFiles}
         onNavigateToKnot={handleNavigateToKnot}
         saveState={autosave.saveState}
-        openStorageDetailsSignal={openStorageDetailsSignal}
+        openStorageDetailsSignal={storageDetailsRequest.signal}
+        focusRequestedStorageDetails={storageDetailsRequest.userInitiated}
         saveErrorMessage={saveErrorDetails?.filename === localSaveFileName && saveErrorDetails.projectId === currentProjectForSave.id
           ? saveErrorDetails.message
           : undefined}

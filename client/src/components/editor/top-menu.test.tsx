@@ -100,7 +100,7 @@ describe("TopMenu save status", () => {
     await user.click(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }));
     expect(screen.getByRole("heading", { name: "Saved in this browser" })).toBeInTheDocument();
     expect(screen.getByText("Your work is saved automatically in this browser, without an account or cloud storage.")).toBeInTheDocument();
-    expect(screen.getByText("Keep a separate backup by exporting your story. Clearing browser data may remove saved projects.")).toBeInTheDocument();
+    expect(screen.getByText("Export your story regularly to keep a separate copy. Your browser can clear saved projects.")).toBeInTheDocument();
     expect(screen.getByText("Export an .ink file to keep a separate copy of this story.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Export story backup" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Manage projects" })).toBeEnabled();

@@ -6,6 +6,7 @@ import {
   BookOpen,
   CircleAlert,
   Eye,
+  HardDrive,
   Play,
   RotateCcw,
   X,
@@ -19,13 +20,18 @@ import type {
 } from "@/types/story-runtime";
 import type { StoryMetadata } from "@/lib/tag-interpreter";
 import type { PreviewThemePreference } from "@/types/user-preferences";
+import { formatShortcut, toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
 import type { ReplayFailure } from "@/lib/choice-replay";
+
+const RUN_SHORTCUT = ["mod", "enter"] as const;
 
 const CHOICE_CONFIRMATION_DELAY = 160;
 const FOLLOW_BOTTOM_THRESHOLD = 96;
 
 interface StoryPreviewProps {
   runtimeState: StoryRuntimeState | null;
+  isFirstVisit?: boolean;
+  onOpenStorageDetails?: () => void;
   restoreNotice?: ReplayFailure | null;
   /** Knot named by a `jump-missing` notice. */
   restoreNoticeKnot?: string | null;
@@ -146,6 +152,8 @@ export function StoryPreview({
   onMakeChoice,
   onStepBack,
   onRun,
+  isFirstVisit = false,
+  onOpenStorageDetails,
   onRestart,
 }: StoryPreviewProps) {
   const [selectedChoiceIndex, setSelectedChoiceIndex] = useState<number | null>(null);
@@ -394,7 +402,7 @@ export function StoryPreview({
               ) : null}
             </>
           ) : (
-            <div className="flex flex-col items-center justify-center gap-8 py-20 text-center">
+            <div className="flex flex-col items-center justify-center gap-5 py-8 text-center sm:py-10">
               <div className="flex select-none items-center gap-3 text-[0.6875rem] font-semibold uppercase tracking-[0.15em]">
                 <span className="text-text-secondary">Write</span>
                 <span className="text-border-color">&rarr;</span>
@@ -405,16 +413,16 @@ export function StoryPreview({
               
               <div className="space-y-2.5 max-w-[340px]">
                 <h3 className={`text-[1.0625rem] font-semibold tracking-[-0.01em] ${hasErrors ? 'text-destructive' : 'text-text-emphasis'}`}>
-                  {hasErrors ? "Fix errors to preview" : "Ready when you are"}
+                  {hasErrors ? "Fix errors to preview" : isFirstVisit ? "Welcome to InkPad" : "Ready when you are"}
                 </h3>
                 <p className="text-[0.9375rem] leading-[1.6] text-text-secondary text-balance">
                   {hasErrors
                     ? "Your story can't run until its errors are fixed. Fix them, and the preview will be ready to run."
-                    : "Compile and run your story to start the interactive preview."}
+                    : "Try out choices as a reader would."}
                 </p>
               </div>
               
-              <div className="flex flex-col gap-3 sm:flex-row sm:justify-center w-full">
+              <div className="flex w-full justify-center">
                 {hasErrors ? (
                   onViewProblems ? (
                     <Button
@@ -428,24 +436,39 @@ export function StoryPreview({
                 ) : onRun ? (
                   <Button
                     onClick={onRun}
-                    className="h-9 gap-2 bg-success px-6 text-[0.875rem] font-semibold tracking-[0.01em] text-editor-bg shadow-sm transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
+                    aria-keyshortcuts={toAriaKeyShortcuts(RUN_SHORTCUT)}
+                    className="h-11 gap-2 bg-success px-4 text-[0.875rem] font-semibold tracking-[0.01em] text-editor-bg shadow-sm transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
                     Run story
+                    <kbd aria-hidden="true" className="ml-1 font-sans text-xs">{formatShortcut(RUN_SHORTCUT)}</kbd>
                   </Button>
                 ) : null}
               </div>
 
-              <div className="mt-8 w-full max-w-[240px] border-t border-border-color pt-8 mx-auto">
+              <div className="mt-4 flex w-full max-w-[260px] flex-col items-center border-t border-border-color pt-3">
                 <a 
                   href="https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md" 
                   target="_blank" 
                   rel="noreferrer" 
-                  className="group inline-flex items-center gap-1.5 rounded-md text-[0.875rem] font-medium text-text-secondary transition-colors hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+                  className="group inline-flex min-h-10 items-center gap-2 rounded-md text-[0.875rem] font-medium text-text-secondary transition-colors hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
                 >
                   <BookOpen className="h-3.5 w-3.5 transition-colors group-hover:text-accent-blue" />
                   New to ink? Read the tutorial
                 </a>
+                {onOpenStorageDetails && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.currentTarget.focus();
+                      onOpenStorageDetails();
+                    }}
+                    className="group inline-flex min-h-10 items-center gap-2 rounded-md text-[0.875rem] font-medium text-text-secondary transition-colors hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+                  >
+                    <HardDrive className="h-3.5 w-3.5 shrink-0 transition-colors group-hover:text-accent-blue" aria-hidden="true" />
+                    How saving and backups work
+                  </button>
+                )}
               </div>
             </div>
           )}

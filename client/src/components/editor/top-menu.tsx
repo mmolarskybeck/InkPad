@@ -176,6 +176,7 @@ interface TopMenuProps {
   onNavigateToKnot?: (knotName: string) => void;
   saveState?: "dirty" | "saving" | "saved" | "error" | "disabled";
   openStorageDetailsSignal?: number;
+  focusRequestedStorageDetails?: boolean;
   saveErrorMessage?: string;
 }
 
@@ -212,6 +213,7 @@ export function TopMenu({
   onNavigateToKnot,
   saveState = "saved",
   openStorageDetailsSignal = 0,
+  focusRequestedStorageDetails = false,
   saveErrorMessage,
 }: TopMenuProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -221,6 +223,7 @@ export function TopMenu({
   const [isSaveDetailsOpen, setIsSaveDetailsOpen] = useState(false);
   const skipSaveDetailsFocusRestoreRef = useRef(false);
   const autoOpenedSaveDetailsRef = useRef(false);
+  const focusRequestedSaveDetailsRef = useRef(false);
   const autoOpenReturnFocusRef = useRef<HTMLElement | null>(null);
   const lastAutoOpenSignalRef = useRef(0);
   // Three toolbar tiers: labels (>=1120px), icon-only (md..1120px), and the
@@ -274,7 +277,7 @@ export function TopMenu({
           ? "Your latest changes are waiting to be saved in this browser."
           : "InkPad is saving your latest changes in this browser.";
   const saveDetailsBackupMessage = saveStatus.kind === "saved"
-    ? `Keep a separate backup by exporting your ${exportsProjectBackup ? "project" : "story"}. Clearing browser data may remove saved projects.`
+    ? `Export your ${exportsProjectBackup ? "project" : "story"} regularly to keep a separate copy. Your browser can clear saved projects.`
     : saveStatus.kind === "error"
       ? "Export a backup just in case. Clearing browser data may remove saved projects."
       : saveStatus.kind === "disabled"
@@ -297,8 +300,9 @@ export function TopMenu({
     lastAutoOpenSignalRef.current = openStorageDetailsSignal;
     autoOpenReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     autoOpenedSaveDetailsRef.current = true;
+    focusRequestedSaveDetailsRef.current = focusRequestedStorageDetails;
     setIsSaveDetailsOpen(true);
-  }, [openStorageDetailsSignal]);
+  }, [openStorageDetailsSignal, focusRequestedStorageDetails]);
 
   useEffect(() => {
     if (!isSaveDetailsOpen || !autoOpenedSaveDetailsRef.current) return;
@@ -555,12 +559,12 @@ export function TopMenu({
                 collisionPadding={12}
                 aria-labelledby="save-storage-details-title"
                 onOpenAutoFocus={(event) => {
-                  if (autoOpenedSaveDetailsRef.current) event.preventDefault();
+                  if (autoOpenedSaveDetailsRef.current && !focusRequestedSaveDetailsRef.current) event.preventDefault();
                 }}
                 onCloseAutoFocus={(event) => {
                   if (autoOpenedSaveDetailsRef.current) {
                     event.preventDefault();
-                    if (event.currentTarget instanceof HTMLElement && event.currentTarget.contains(document.activeElement)) {
+                    if (focusRequestedSaveDetailsRef.current || (event.currentTarget instanceof HTMLElement && event.currentTarget.contains(document.activeElement))) {
                       autoOpenReturnFocusRef.current?.focus({ preventScroll: true });
                     }
                     autoOpenedSaveDetailsRef.current = false;
