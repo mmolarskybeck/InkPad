@@ -99,7 +99,7 @@ import {
   deleteProjectFile,
   duplicateProjectFile,
   getProjectStorageName,
-  parseInkProject,
+  tryParseInkProject,
   pinProjectName,
   projectToCompileInput,
   reconcileProjectNaming,
@@ -233,14 +233,6 @@ function createProjectFromDocument(document: InkDocument): InkProject {
   });
 }
 
-function tryParseStoredProject(content: string): InkProject | null {
-  try {
-    return parseInkProject(content);
-  } catch {
-    return null;
-  }
-}
-
 function getProjectFileSource(project: InkProject, fileId: string): string {
   return project.files[fileId]?.content ?? "";
 }
@@ -358,7 +350,7 @@ function getStartupState(): StartupState {
     const startupFile = FileOperations.loadStartupFile();
     if (startupFile) {
       const isRecoveryDraft = !('lastSavedAt' in startupFile);
-      const storedProject = tryParseStoredProject(startupFile.content);
+      const storedProject = tryParseInkProject(startupFile.content);
       if (storedProject) {
         const activeFileId = storedProject.entryFile;
         const activeSource = getProjectFileSource(storedProject, activeFileId);
@@ -764,7 +756,7 @@ export default function Editor() {
   });
 
   const applyLoadedProjectFile = useCallback((file: StoredInkDocument) => {
-    const loadedProject = tryParseStoredProject(file.content);
+    const loadedProject = tryParseInkProject(file.content);
     if (!loadedProject) {
       return false;
     }
@@ -948,7 +940,7 @@ export default function Editor() {
     handleSaveAndContinue,
     handleDiscardAndContinue,
     openFileActionDialog,
-    handleSaveAs,
+    handleDuplicateProject,
     getFileActionInitialName,
     getFileActionExtension,
     handleConfirmFileAction,
@@ -1308,7 +1300,7 @@ export default function Editor() {
       throw new Error(`${fileName} is no longer available.`);
     }
 
-    const storedProject = tryParseStoredProject(stored.content);
+    const storedProject = tryParseInkProject(stored.content);
     if (storedProject) {
       const nextProject = reconcileProjectNaming(pinProjectName(storedProject, trimmed), "");
       const nextStorageName = getProjectStorageName(nextProject);
@@ -2024,7 +2016,7 @@ export default function Editor() {
         storyTypeface={effectiveStoryTypeface}
         onOpenRecent={handleOpenRecent}
         onSave={handleSave}
-        onSaveAs={handleSaveAs}
+        onDuplicateProject={handleDuplicateProject}
         onManageSaves={() => setIsLocalSavesOpen(true)}
         onTitleChange={handleProjectNameChange}
         onRun={handleRun}

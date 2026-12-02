@@ -11,7 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export type FileActionMode = "save-as" | "rename" | "add-file";
+export type FileActionMode = "duplicate-project" | "rename" | "add-file";
 
 interface FileActionDialogProps {
   mode: FileActionMode | null;
@@ -22,11 +22,11 @@ interface FileActionDialogProps {
 }
 
 const actionCopy = {
-  "save-as": {
-    title: "Save a copy…",
-    description: "Create a separate copy in this browser. The story title will stay unchanged.",
-    label: "New file name",
-    confirm: "Save copy",
+  "duplicate-project": {
+    title: "Duplicate project",
+    description: "Create a separate copy of this project and all its files in your browser.",
+    label: "Project name",
+    confirm: "Duplicate project",
   },
   rename: {
     title: "Rename File",
@@ -57,18 +57,18 @@ export function FileActionDialog({
   const [draftName, setDraftName] = useState(initialName);
   const inputRef = useRef<HTMLInputElement>(null);
   const isOpen = mode !== null;
-  const copy = mode ? actionCopy[mode] : actionCopy["save-as"];
-  const getBaseName = (name: string) => name.trim().replace(/\.(?:inkpad|ink)$/i, "");
+  const isDuplicate = mode === "duplicate-project";
+  const copy = actionCopy[mode ?? "duplicate-project"];
 
   useEffect(() => {
     if (!isOpen) return;
 
-    setDraftName(getBaseName(initialName));
+    setDraftName(isDuplicate ? initialName : initialName.trim().replace(/\.(?:inkpad|ink)$/i, ""));
     window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 0);
-  }, [initialName, isOpen]);
+  }, [initialName, isDuplicate, isOpen]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -83,6 +83,7 @@ export function FileActionDialog({
             <DialogTitle className="text-text-emphasis">{copy.title}</DialogTitle>
             <DialogDescription className="text-text-secondary">
               {copy.description}
+              {isDuplicate && extension === ".ink" && " The copied Ink file follows the new project name."}
             </DialogDescription>
           </DialogHeader>
 
@@ -95,15 +96,17 @@ export function FileActionDialog({
                 ref={inputRef}
                 id="file-action-name"
                 value={draftName}
-                onChange={(event) => setDraftName(event.target.value.replace(/\.(?:inkpad|ink)$/i, ""))}
-                className="min-w-0 rounded-r-none border-border-color bg-editor-bg text-text-emphasis focus-visible:z-10"
+                onChange={(event) => setDraftName(isDuplicate ? event.target.value : event.target.value.replace(/\.(?:inkpad|ink)$/i, ""))}
+                className={`min-w-0 border-border-color bg-editor-bg text-text-emphasis focus-visible:z-10 ${isDuplicate ? "" : "rounded-r-none"}`}
               />
-              <span
-                aria-hidden="true"
-                className="flex items-center rounded-r-md border border-l-0 border-border-color bg-muted px-3 font-mono text-[0.8125rem] text-text-secondary"
-              >
-                {extension}
-              </span>
+              {!isDuplicate && (
+                <span
+                  aria-hidden="true"
+                  className="flex items-center rounded-r-md border border-l-0 border-border-color bg-muted px-3 font-mono text-[0.8125rem] text-text-secondary"
+                >
+                  {extension}
+                </span>
+              )}
             </div>
           </div>
 
@@ -115,7 +118,7 @@ export function FileActionDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" className="bg-success text-editor-bg hover:brightness-110">
+            <Button type="submit" disabled={isDuplicate && !draftName.trim()} className="bg-success text-editor-bg hover:brightness-110">
               {copy.confirm}
             </Button>
           </DialogFooter>

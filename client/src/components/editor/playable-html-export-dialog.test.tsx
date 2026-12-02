@@ -56,8 +56,9 @@ describe("PlayableHtmlExportDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Download ZIP" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(toast.success).toHaveBeenCalledWith("Download started: Actual Story.zip", {
-      description: "Unzip and open index.html to play. Included: README.html.",
+    expect(toast.success).toHaveBeenCalledWith("ZIP download started", {
+      description: "Unzip and open index.html to play.",
+      duration: 5000,
     });
   });
 
@@ -151,7 +152,7 @@ describe("PlayableHtmlExportDialog", () => {
       />,
     );
 
-    expect(screen.getByText(/based on your current system setting/)).toBeInTheDocument();
+    expect(screen.getByText(/Using your system theme \(Dark\)/)).toBeInTheDocument();
   });
 
   it("shows set file theme button when user changes theme", async () => {

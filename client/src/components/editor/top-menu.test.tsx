@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { createSingleFileProject } from "@/lib/ink-project";
 import { TopMenu } from "./top-menu";
 
 type Props = ComponentProps<typeof TopMenu>;
@@ -20,7 +21,7 @@ function makeProps(saveState: NonNullable<Props["saveState"]>): Props {
     storyTypeface: "serif",
     onOpenRecent: vi.fn(),
     onSave: vi.fn(),
-    onSaveAs: vi.fn(),
+    onDuplicateProject: vi.fn(),
     onManageSaves: vi.fn(),
     onTitleChange: vi.fn(),
     onRun: vi.fn(),
@@ -37,6 +38,45 @@ function makeProps(saveState: NonNullable<Props["saveState"]>): Props {
 }
 
 describe("TopMenu save status", () => {
+  it("shows a saved project's name in Recent even when its story title differs", async () => {
+    const user = userEvent.setup();
+    const props = makeProps("saved");
+    props.recentFiles = [{
+      name: "draft-copy.ink",
+      content: JSON.stringify(createSingleFileProject({
+        name: "A New Draft",
+        fileName: "draft-copy.ink",
+        content: "# title: Story Title",
+      })),
+      lastModified: 1,
+      settings: { title: "Story Title" },
+    }];
+    render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
+
+    await user.click(screen.getByRole("button", { name: "Open menu" }));
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(screen.getByText("A New Draft")).toBeInTheDocument();
+    expect(screen.queryByText("Story Title")).not.toBeInTheDocument();
+  });
+
+  it("opens Duplicate project from the Save menu and shows the browser storage helper", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.startsWith("(min-width:"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const user = userEvent.setup();
+    const props = makeProps("saved");
+    render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Projects are saved in this browser.")).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Save/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "Duplicate project…" }));
+    expect(props.onDuplicateProject).toHaveBeenCalledOnce();
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["saved", "Saved", "Autosaved in this browser"],
     ["saving", "Saving…", "Saving changes"],
@@ -299,4 +339,5 @@ describe("TopMenu save status", () => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });

@@ -16,7 +16,7 @@ import {
 } from "@/lib/analytics";
 import { getDisplayTitleFromFilename, getFilename } from "@/lib/filename-utils";
 import { createInkDocumentId } from "@/lib/ink-document-id";
-import { getProjectStorageName, parseInkProject, retargetProjectForCopy } from "@/lib/ink-project";
+import { createSingleFileProject, getProjectStorageName, parseInkProject, retargetProjectForCopy, tryParseInkProject } from "@/lib/ink-project";
 import type { InkDocument } from "@/types/ink-document";
 import type { InkProject } from "@/types/ink-project";
 
@@ -62,16 +62,9 @@ function getInkStorageFilenameFromInput(input: string, extension: InkStorageExte
   return getFilename(stripInkStorageExtension(input), extension);
 }
 
-function getCopyFilename(filename: string, extension: InkStorageExtension): string {
-  return `${stripInkStorageExtension(filename)}-copy${extension}`;
-}
-
 function getStoredProjectFileCount(content: string): number | null {
-  try {
-    return Object.keys(parseInkProject(content).files).length;
-  } catch {
-    return null;
-  }
+  const project = tryParseInkProject(content);
+  return project ? Object.keys(project.files).length : null;
 }
 
 function getStorageExtensionForContent(content: string): InkStorageExtension {
@@ -394,7 +387,7 @@ export function useEditorDocumentActions({
     setFileAction({ mode, fileName });
   }, []);
 
-  const handleSaveAs = useCallback(() => openFileActionDialog("save-as"), [openFileActionDialog]);
+  const handleDuplicateProject = useCallback(() => openFileActionDialog("duplicate-project"), [openFileActionDialog]);
 
   const getFileActionExtension = useCallback((): InkStorageExtension => {
     if (!fileAction) {
@@ -405,7 +398,7 @@ export function useEditorDocumentActions({
       return ".ink";
     }
 
-    if (fileAction.mode === "save-as") {
+    if (fileAction.mode === "duplicate-project") {
       const currentSaveFile = getCurrentSaveFile?.();
       return currentSaveFile
         ? getStorageExtensionForContent(currentSaveFile.content)
@@ -418,20 +411,17 @@ export function useEditorDocumentActions({
 
   const getFileActionInitialName = useCallback(() => {
     if (!fileAction) return currentDocument.filename;
-    const extension = getFileActionExtension();
-    if (fileAction.mode === "save-as") {
+    if (fileAction.mode === "duplicate-project") {
       const currentSaveFile = getCurrentSaveFile?.();
-      return FileOperations.getAvailableFileName(
-        getCopyFilename(currentSaveFile?.filename ?? currentSaveFileName, extension),
-      );
+      const project = currentSaveFile ? tryParseInkProject(currentSaveFile.content) : null;
+      return `${project?.name ?? currentDocument.title} (copy)`;
     }
     return fileAction.fileName ?? currentDocument.filename;
   }, [
     currentDocument.filename,
-    currentSaveFileName,
+    currentDocument.title,
     fileAction,
     getCurrentSaveFile,
-    getFileActionExtension,
   ]);
 
   const renameCurrentDocument = useCallback(async (name: string) => {
@@ -486,24 +476,20 @@ export function useEditorDocumentActions({
     const requestedFilename = getInkStorageFilenameFromInput(name, extension);
     const sourceName = fileAction.fileName ?? currentDocument.filename;
     try {
-      if (fileAction.mode === "save-as") {
+      if (fileAction.mode === "duplicate-project") {
+        const projectName = name.trim();
+        if (!projectName) return;
         const currentSaveFile = getCurrentSaveFile?.();
         const nextFilename = FileOperations.getAvailableFileName(requestedFilename);
-        let currentSource = currentSaveFile?.content ?? getCurrentSource();
-        // Project-shaped content must carry its own identity: a copy gets a
-        // fresh id, and the user-chosen name pins the entry file (one-file)
-        // or the export name (multi-file) so the storage key and the
-        // project's internal names stay consistent.
-        try {
-          const retargeted = retargetProjectForCopy(parseInkProject(currentSource), nextFilename);
-          currentSource = JSON.stringify(retargeted, null, 2);
-        } catch {
-          // Raw ink source, not project JSON — save as-is.
-        }
+        const source = currentSaveFile?.content ?? getCurrentSource();
+        const project = tryParseInkProject(source);
+        const copy = project
+          ? retargetProjectForCopy(project, projectName, nextFilename)
+          : createSingleFileProject({ name: projectName, fileName: nextFilename, content: source, explicit: true });
+        const currentSource = JSON.stringify(copy, null, 2);
         const storedSettings = getStoredSettings(currentDocument);
         await FileOperations.saveFile(nextFilename, currentSource, storedSettings);
         cancelPendingRecoveryDraft();
-        FileOperations.clearRecoveryDraft(currentDocument.filename);
         FileOperations.clearRecoveryDraft(nextFilename);
         const savedFile = FileOperations.loadFile(nextFilename);
         if (savedFile) {
@@ -512,6 +498,7 @@ export function useEditorDocumentActions({
           applyLoadedDocument(nextFilename, currentSource, Date.now(), storedSettings);
         }
         trackProjectSavedLocal({ storage: "local_storage", storyText: currentSource });
+        toast.success("Project duplicated", { description: "Saved in this browser." });
       } else if (sourceName === currentDocument.filename) {
         await renameCurrentDocument(requestedFilename);
       } else {
@@ -522,7 +509,7 @@ export function useEditorDocumentActions({
       }
       setFileAction(null);
     } catch (error) {
-      toast.error(fileAction.mode === "save-as" ? "Save As failed" : "Rename failed", {
+      toast.error(fileAction.mode === "duplicate-project" ? "Could not duplicate project" : "Rename failed", {
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
@@ -610,7 +597,7 @@ export function useEditorDocumentActions({
     handleSaveAndContinue,
     handleDiscardAndContinue,
     openFileActionDialog,
-    handleSaveAs,
+    handleDuplicateProject,
     getFileActionInitialName,
     getFileActionExtension,
     handleConfirmFileAction,

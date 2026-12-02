@@ -141,6 +141,14 @@ export function parseInkProject(value: unknown): InkProject {
   return migrated;
 }
 
+export function tryParseInkProject(content: string): InkProject | null {
+  try {
+    return parseInkProject(content);
+  } catch {
+    return null;
+  }
+}
+
 export function projectToCompileInput(project: InkProject): InkCompileInput {
   return {
     entryFile: project.entryFile,
@@ -356,13 +364,12 @@ export function reconcileProjectNaming(
 }
 
 /**
- * Prepares a project to be saved as an independent copy under a
- * user-chosen storage name (Save As): fresh id, and the chosen name is an
- * explicit naming act — it pins the entry file name (one-file projects,
- * where the storage key is the file) or the export name (multi-file).
+ * Gives the copy its own identity and project name, with a storage key
+ * carried by the entry filename for one-file projects or the export
+ * name for multi-file projects.
  */
-export function retargetProjectForCopy(project: InkProject, storageFileName: string): InkProject {
-  const copy: InkProject = { ...project, id: createProjectId() };
+export function retargetProjectForCopy(project: InkProject, projectName: string, storageFileName: string): InkProject {
+  const copy = pinProjectName({ ...project, id: createProjectId() }, projectName);
   const fileCount = Object.keys(copy.files).length;
 
   if (fileCount === 1) {

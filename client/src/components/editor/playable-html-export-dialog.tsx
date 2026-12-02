@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Download, FileCode, FileText, FolderArchive, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,6 +30,7 @@ import type { StoryMetadata, ThemeName } from "@/lib/tag-interpreter";
 import { replaceFilenameExtension } from "@/lib/filename-utils";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { HtmlExportAppearancePreview } from "./html-export-appearance-preview";
 
 function capTheme(theme: ThemeName): string {
   if (theme === "high-contrast") return "High contrast";
@@ -47,10 +48,10 @@ function Code({ children }: { children: ReactNode }) {
   );
 }
 
-function Section({ title, children }: { title?: string; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-3 border-t border-border-color/60 pt-5 first-of-type:border-t-0 first-of-type:pt-0">
-      {title && <h3 className="text-[0.8125rem] font-semibold text-text-emphasis">{title}</h3>}
+    <section className="flex flex-col gap-3">
+      <h3 className="text-sm font-semibold text-text-emphasis">{title}</h3>
       {children}
     </section>
   );
@@ -135,6 +136,11 @@ export function PlayableHtmlExportDialog({
   const wasOpenRef = useRef(false);
   const defaultThemeRef = useRef<ThemeName>(metadata.theme ?? resolvedTheme);
   const contentRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (exportError && bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [exportError]);
 
   useEffect(() => {
     if (!open) {
@@ -155,6 +161,7 @@ export function PlayableHtmlExportDialog({
       includeSource: savedOptions?.includeSource ?? DEFAULT_HTML_EXPORT_APPEARANCE.includeSource,
     });
     setRememberChoices(true);
+    setExportError(null);
   }, [metadata.author, metadata.theme, metadata.title, open, resolvedTheme, savedOptions, storyTypeface]);
 
   const update = (patch: Partial<HtmlExportOptions>) =>
@@ -179,8 +186,9 @@ export function PlayableHtmlExportDialog({
       setExportError(`Could not create the ZIP: ${result.message || "An unexpected error occurred."} Check the story and available browser storage, then try again.`);
       return;
     }
-    toast.success(`Download started: ${result.filename}`, {
-      description: `Unzip and open index.html to play.${result.includedFiles.length ? ` Included: ${result.includedFiles.join(", ")}.` : ""}`,
+    toast.success("ZIP download started", {
+      description: "Unzip and open index.html to play.",
+      duration: 5000,
     });
     onOpenChange(false);
   };
@@ -202,12 +210,11 @@ export function PlayableHtmlExportDialog({
   } else if (themeIsDefault && localFileTheme === null) {
     themeStatusText = resolvedFromSystem ? (
       <>
-        No <Code># theme:</Code> tag in this file. Export will use {themeName}, based on your
-        current system setting.
+        No <Code># theme:</Code> tag. Using your system theme ({themeName}).
       </>
     ) : (
       <>
-        No <Code># theme:</Code> tag in this file. Export will use {themeName}.
+        No <Code># theme:</Code> tag. Using the current preview theme ({themeName}).
       </>
     );
   } else if (localFileTheme !== null) {
@@ -233,15 +240,15 @@ export function PlayableHtmlExportDialog({
           event.preventDefault();
           contentRef.current?.focus();
         }}
-        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden border-border-color bg-panel-bg p-0 text-text-primary sm:max-w-lg"
+        className="flex max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-[49rem] flex-col gap-0 overflow-clip rounded-lg border-border-color bg-panel-bg p-0 text-text-primary"
       >
-        <DialogHeader className="shrink-0 space-y-1 border-b border-border-color/60 px-6 pb-4 pr-12 pt-5 text-left">
+        <DialogHeader className="shrink-0 space-y-1 border-b border-border-color/60 px-4 pb-3 pr-14 pt-4 text-left sm:px-6 sm:pb-4 sm:pr-16 sm:pt-5">
           <DialogTitle className="text-[1.0625rem] font-semibold tracking-tight text-text-emphasis">
             Export playable HTML
           </DialogTitle>
-          <DialogDescription className="text-[0.8125rem] text-text-secondary">
-            A ZIP with a standalone index.html that plays this story. The story and Ink runtime are
-            embedded, so it works from any host or a local folder.
+          <DialogDescription className="max-w-[65ch] text-[0.8125rem] text-text-secondary">
+            Download a playable version of your story to share, publish online, or open in a browser.
+            No internet connection is required to play.
           </DialogDescription>
         </DialogHeader>
 
@@ -252,159 +259,194 @@ export function PlayableHtmlExportDialog({
             void handleExport();
           }}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
             {exportError && (
-              <p role="alert" className="rounded-md border border-error/50 bg-error/10 px-3 py-2 text-[0.8125rem] leading-5 text-text-emphasis">
+              <p role="alert" className="mb-4 rounded-md border border-error/50 bg-error/10 px-3 py-2 text-[0.8125rem] leading-5 text-text-emphasis">
                 {exportError}
               </p>
             )}
-            <Section title="Details">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="html-export-title" className={LABEL_CLASS}>
-                    Story title
-                  </Label>
-                  <Input
-                    id="html-export-title"
-                    value={options.title}
-                    placeholder="Untitled Story"
-                    onChange={(event) => update({ title: event.target.value })}
-                    className={FIELD_CLASS}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="html-export-author" className={LABEL_CLASS}>
-                    Author
-                  </Label>
-                  <Input
-                    id="html-export-author"
-                    value={options.author}
-                    placeholder="No byline"
-                    onChange={(event) => update({ author: event.target.value })}
-                    className={FIELD_CLASS}
-                  />
-                </div>
-              </div>
-              <Hint>Shown on the exported page. Title and author here don&apos;t change the ink file.</Hint>
-            </Section>
+            <div className="grid gap-6 min-[700px]:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-5">
+                <Section title="Details">
+                  <div className="grid gap-3 min-[380px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="html-export-title" className={LABEL_CLASS}>
+                        Story title
+                      </Label>
+                      <Input
+                        id="html-export-title"
+                        value={options.title}
+                        placeholder="Untitled Story"
+                        onChange={(event) => update({ title: event.target.value })}
+                        className={FIELD_CLASS}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="html-export-author" className={LABEL_CLASS}>
+                        Author
+                      </Label>
+                      <Input
+                        id="html-export-author"
+                        value={options.author}
+                        placeholder="No byline"
+                        onChange={(event) => update({ author: event.target.value })}
+                        className={FIELD_CLASS}
+                      />
+                    </div>
+                  </div>
+                  <Hint>Shown on the exported page only.</Hint>
+                </Section>
 
-            <Section title="Appearance">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="html-export-theme" className={LABEL_CLASS}>
-                    Theme
-                  </Label>
-                  <Select
-                    value={options.theme}
-                    onValueChange={(theme) => update({ theme: theme as HtmlExportTheme })}
-                  >
-                    <SelectTrigger
-                      id="html-export-theme"
-                      aria-label="HTML export theme"
-                      aria-describedby="html-export-theme-status"
-                      className={FIELD_CLASS}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="border-border-color bg-panel-bg">
-                      <SelectItem value="light">Light</SelectItem>
-                      <SelectItem value="dark">Dark</SelectItem>
-                      <SelectItem value="sepia">Sepia</SelectItem>
-                      <SelectItem value="high-contrast">High contrast</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
+                <Section title="Appearance">
+                  <div className="grid gap-3 min-[380px]:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="html-export-theme" className={LABEL_CLASS}>
+                        Theme
+                      </Label>
+                      <Select
+                        value={options.theme}
+                        onValueChange={(theme) => update({ theme: theme as HtmlExportTheme })}
+                      >
+                        <SelectTrigger
+                          id="html-export-theme"
+                          aria-label="HTML export theme"
+                          aria-describedby="html-export-theme-status"
+                          className={FIELD_CLASS}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="border-border-color bg-panel-bg">
+                          <SelectItem value="light">Light</SelectItem>
+                          <SelectItem value="dark">Dark</SelectItem>
+                          <SelectItem value="sepia">Sepia</SelectItem>
+                          <SelectItem value="high-contrast">High contrast</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="html-export-font" className={LABEL_CLASS}>
-                    Story typeface
-                  </Label>
-                  <Select
-                    value={options.font}
-                    onValueChange={(font) => {
-                      const nextFont = font as HtmlExportFont;
-                      update({ font: nextFont });
-                      onStoryTypefaceChange(nextFont);
-                    }}
-                  >
-                    <SelectTrigger
-                      id="html-export-font"
-                      aria-label="HTML export typeface"
-                      aria-describedby="html-export-font-hint"
-                      className={FIELD_CLASS}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="border-border-color bg-panel-bg">
-                      <SelectItem value="serif">Serif</SelectItem>
-                      <SelectItem value="sans">Sans</SelectItem>
-                      <SelectItem value="mono">Mono</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="html-export-font" className={LABEL_CLASS}>
+                        Story typeface
+                      </Label>
+                      <Select
+                        value={options.font}
+                        onValueChange={(font) => {
+                          const nextFont = font as HtmlExportFont;
+                          update({ font: nextFont });
+                          onStoryTypefaceChange(nextFont);
+                        }}
+                      >
+                        <SelectTrigger
+                          id="html-export-font"
+                          aria-label="HTML export typeface"
+                          aria-describedby="html-export-font-hint"
+                          className={FIELD_CLASS}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="border-border-color bg-panel-bg">
+                          <SelectItem value="serif">Serif</SelectItem>
+                          <SelectItem value="sans">Sans</SelectItem>
+                          <SelectItem value="mono">Mono</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
 
-              <div className="flex flex-col gap-2">
-                <Hint id="html-export-theme-status">{themeStatusText}</Hint>
-                {showSetFileTheme && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSetFileTheme(options.theme);
-                      setLocalFileTheme(options.theme);
-                    }}
-                    className="self-start rounded-md border border-border-color px-2.5 py-1 text-[0.75rem] font-medium text-text-primary transition-colors hover:bg-editor-bg hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel-bg active:scale-[0.98]"
-                  >
-                    Set file theme to {themeName}
-                  </button>
-                )}
-                <Hint id="html-export-font-hint">
-                  Typeface is shared with Settings. Playback works offline with system-font fallbacks; external fonts only change its appearance.
-                </Hint>
-              </div>
-            </Section>
+                  <div className="flex flex-col gap-2">
+                    <Hint id="html-export-theme-status">{themeStatusText}</Hint>
+                    {showSetFileTheme && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetFileTheme(options.theme);
+                          setLocalFileTheme(options.theme);
+                        }}
+                        className="self-start rounded-md border border-border-color px-2.5 py-1 text-[0.75rem] font-medium text-text-primary transition-colors hover:bg-editor-bg hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel-bg active:scale-[0.98]"
+                      >
+                        Set file theme to {themeName}
+                      </button>
+                    )}
+                    <Hint id="html-export-font-hint">
+                      Changes here also update your story typeface in Settings. Web fonts have system font fallbacks for offline play.
+                    </Hint>
+                  </div>
+                </Section>
 
-            <Section title="Add to ZIP">
-              <div className="flex flex-col gap-4">
-                <ToggleRow
-                  id="include-readme-switch"
-                  label="Author guide (README.html)"
-                  description="How to publish the story and customize its colors and layout."
-                  checked={options.includeReadme}
-                  onCheckedChange={(includeReadme) => update({ includeReadme })}
-                />
-                <ToggleRow
-                  id="include-source-switch"
-                  label="Editable project source"
-                  description={
-                    <>
-                      Adds <Code>source.inkpad</Code> so the export can be reopened in InkPad.
-                      Anyone with the ZIP can read the full source, including comments and
-                      unpublished content.
-                    </>
-                  }
-                  checked={options.includeSource}
-                  onCheckedChange={(includeSource) => update({ includeSource })}
+                <HtmlExportAppearancePreview
+                  title={options.title}
+                  author={options.author}
+                  theme={options.theme}
+                  font={options.font}
                 />
               </div>
-            </Section>
+              <div className="flex min-w-0 flex-col gap-5 border-t border-border-color/60 pt-5 min-[700px]:border-l min-[700px]:border-t-0 min-[700px]:pl-6 min-[700px]:pt-0">
+                <Section title="Include in ZIP">
+                  <div className="flex flex-col gap-4">
+                    <ToggleRow
+                      id="include-readme-switch"
+                      label="Author guide"
+                      description="Instructions for publishing and customizing your story."
+                      checked={options.includeReadme}
+                      onCheckedChange={(includeReadme) => update({ includeReadme })}
+                    />
+                    <ToggleRow
+                      id="include-source-switch"
+                      label="Editable project source"
+                      description={
+                        <>
+                          Reopen the project in InkPad.
+                          Anyone with the ZIP can read the full source, including comments and
+                          unpublished content.
+                        </>
+                      }
+                      checked={options.includeSource}
+                      onCheckedChange={(includeSource) => update({ includeSource })}
+                    />
+                  </div>
+                </Section>
 
-            <Section>
-              <ToggleRow
-                id="remember-export-switch"
-                label="Remember these choices"
-                description="Start from these settings the next time you export this story."
-                checked={rememberChoices}
-                onCheckedChange={setRememberChoices}
-              />
-            </Section>
+                <Section title="ZIP contents">
+                  <ul aria-live="polite" aria-relevant="additions removals" className="divide-y divide-border-color/60 rounded-md border border-border-color/60 bg-editor-bg">
+                    <li className="flex flex-wrap items-center gap-x-2 px-3 py-2 text-xs">
+                      <FileCode aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
+                      <code className="font-mono text-text-emphasis">index.html</code>
+                      <span className="ml-auto text-text-secondary">Playable story</span>
+                    </li>
+                    {options.includeReadme && (
+                      <li className="flex flex-wrap items-center gap-x-2 px-3 py-2 text-xs">
+                        <FileText aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
+                        <code className="font-mono text-text-emphasis">README.html</code>
+                        <span className="ml-auto text-text-secondary">Author guide</span>
+                      </li>
+                    )}
+                    {options.includeSource && (
+                      <li className="flex flex-wrap items-center gap-x-2 px-3 py-2 text-xs">
+                        <FolderArchive aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
+                        <code className="font-mono text-text-emphasis">source.inkpad</code>
+                        <span className="ml-auto text-text-secondary">Editable project</span>
+                      </li>
+                    )}
+                  </ul>
+                </Section>
+                <div className="border-t border-border-color/60 pt-4">
+                  <ToggleRow
+                    id="remember-export-switch"
+                    label="Remember these choices"
+                    description="Reuse these settings for this story’s next export."
+                    checked={rememberChoices}
+                    onCheckedChange={setRememberChoices}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
-          <DialogFooter className="shrink-0 flex-col gap-3 border-t border-border-color/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:space-x-0">
-            <p className="min-w-0 truncate text-[0.75rem] leading-5 text-text-secondary">
+          <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border-color/60 px-4 py-3 sm:justify-between sm:space-x-0 sm:px-6">
+            <p title={zipFilename} className="min-w-0 flex-[1_1_12rem] truncate text-[0.75rem] leading-5 text-text-secondary">
               Downloads as <Code>{zipFilename}</Code>
             </p>
-            <div className="flex shrink-0 justify-end gap-2">
+            <div className="ml-auto flex shrink-0 justify-end gap-2">
               <Button
                 type="button"
                 variant="ghost"

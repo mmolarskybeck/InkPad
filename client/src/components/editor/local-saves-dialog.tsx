@@ -38,7 +38,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { parseInkProject } from "@/lib/ink-project";
+import { tryParseInkProject } from "@/lib/ink-project";
 import { cn } from "@/lib/utils";
 import type { StoredInkDocument } from "@/lib/file-operations";
 
@@ -57,6 +57,7 @@ interface LocalSavesDialogProps {
 }
 
 interface ProjectDisplayInfo {
+  name?: string;
   fileNames: string[];
   entryFile: string | null;
 }
@@ -83,22 +84,22 @@ function formatFileTime(timestamp: number): string {
 }
 
 function getProjectDisplayInfo(content: string): ProjectDisplayInfo {
-  try {
-    const project = parseInkProject(content);
-    return {
-      fileNames: Object.keys(project.files).sort((a, b) => {
-        if (a === project.entryFile) return -1;
-        if (b === project.entryFile) return 1;
-        return a.localeCompare(b);
-      }),
-      entryFile: project.entryFile,
-    };
-  } catch {
+  const project = tryParseInkProject(content);
+  if (!project) {
     return {
       fileNames: [],
       entryFile: null,
     };
   }
+  return {
+    name: project.name,
+    fileNames: Object.keys(project.files).sort((a, b) => {
+      if (a === project.entryFile) return -1;
+      if (b === project.entryFile) return 1;
+      return a.localeCompare(b);
+    }),
+    entryFile: project.entryFile,
+  };
 }
 
 function getDisplayedFileCount(projectInfo: ProjectDisplayInfo): number {
@@ -129,8 +130,8 @@ export function LocalSavesDialog({
   const displayedFiles = useMemo(() => (
     files
       .map((file) => {
-        const title = file.settings?.title ?? file.name.replace(/\.ink$/i, "");
         const projectInfo = getProjectDisplayInfo(file.content);
+        const title = projectInfo.name ?? file.settings?.title ?? file.name.replace(/\.ink$/i, "");
         return { file, title, projectInfo };
       })
       .filter(({ file, title, projectInfo }) => {

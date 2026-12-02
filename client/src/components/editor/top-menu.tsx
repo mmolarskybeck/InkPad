@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
@@ -25,12 +25,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/kbd";
 import { toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
-import { Archive, CircleAlert, CircleCheckBig, CirclePause, ChevronDown, Clock, Download, LoaderCircle, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, SaveAll, Play, Settings, X, Menu, type LucideIcon } from "lucide-react";
+import { Archive, CircleAlert, CircleCheckBig, CirclePause, ChevronDown, Clock, Copy, Download, LoaderCircle, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, Play, Settings, X, Menu, type LucideIcon } from "lucide-react";
 import type { ShortcutKey } from "@/lib/keyboard-shortcuts";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { StoryExportMenu } from "./story-export-menu";
 import { PlayableHtmlExportDialog } from "./playable-html-export-dialog";
 import type { StoredInkDocument } from "@/lib/file-operations";
+import { tryParseInkProject } from "@/lib/ink-project";
 import type {
   HtmlExportFont,
   HtmlExportOptions,
@@ -156,7 +157,7 @@ interface TopMenuProps {
   storyTypeface: HtmlExportFont;
   onOpenRecent: (fileName: string) => void;
   onSave: () => void;
-  onSaveAs: () => void;
+  onDuplicateProject: () => void;
   onManageSaves: () => void;
   onTitleChange: (newTitle: string) => void;
   onRun: () => void;
@@ -192,7 +193,7 @@ export function TopMenu({
   storyTypeface,
   onOpenRecent,
   onSave,
-  onSaveAs,
+  onDuplicateProject,
   onManageSaves,
   onTitleChange,
   onRun,
@@ -231,6 +232,10 @@ export function TopMenu({
   const toolbarVariant: ToolbarVariant = hasToolbarLabels ? "labels" : "icons";
   const showLabels = toolbarVariant === "labels";
   const showRunLabel = hasToolbarLabels || hasRunLabel;
+  const recentProjects = useMemo(() => recentFiles.slice(0, 8).map((file) => ({
+    file,
+    name: tryParseInkProject(file.content)?.name ?? file.settings?.title ?? file.name.replace(/\.ink$/i, ""),
+  })), [recentFiles]);
   // "New ink file" hands focus to the inline rename in the files pane; skip the menu's focus restore.
   const skipNewMenuFocusRestoreRef = useRef(false);
 
@@ -391,7 +396,7 @@ export function TopMenu({
           No saved projects yet
         </DropdownMenuItem>
       ) : (
-        recentFiles.slice(0, 8).map((file) => {
+        recentProjects.map(({ file, name }) => {
           const isCurrent = file.name === currentSaveFileName;
           return (
             <DropdownMenuItem
@@ -401,7 +406,7 @@ export function TopMenu({
             >
               <span className="flex min-w-0 items-center justify-between gap-3">
                 <span className="truncate text-[0.875rem] font-medium leading-tight text-text-emphasis">
-                  {file.settings?.title ?? file.name.replace(/\.ink$/i, "")}
+                  {name}
                 </span>
                 {isCurrent && (
                   <span className="shrink-0 rounded-full border border-accent-blue/40 bg-accent-blue/10 px-1.5 py-px text-[0.625rem] font-medium uppercase tracking-[0.05em] leading-4 text-accent-blue">
@@ -613,7 +618,7 @@ export function TopMenu({
                 <ToolbarActionButton icon={Save} label="Save" showLabel={showLabels} />
               </DropdownMenuTrigger>
             </ToolbarTooltip>
-            <DropdownMenuContent align="start" className="w-40 bg-panel-bg border-border-color">
+            <DropdownMenuContent align="start" className="w-64 bg-panel-bg border-border-color">
               <DropdownMenuItem onClick={onSave} className="cursor-pointer">
                 <Save className="h-4 w-4" />
                 Save
@@ -621,10 +626,14 @@ export function TopMenu({
                   <Shortcut keys={["mod", "s"]} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onSaveAs} className="cursor-pointer">
-                <SaveAll className="h-4 w-4" />
-                Save a copy…
+              <DropdownMenuItem onClick={onDuplicateProject} className="cursor-pointer">
+                <Copy className="h-4 w-4" />
+                Duplicate project…
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <p className="px-2 py-1.5 text-xs text-text-secondary">
+                Projects are saved in this browser.
+              </p>
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -831,7 +840,7 @@ export function TopMenu({
                   {recentFiles.length === 0 ? (
                     <p className="px-4 py-2 text-[0.8125rem] text-text-secondary">No saved projects</p>
                   ) : (
-                    recentFiles.slice(0, 8).map((file) => (
+                    recentProjects.map(({ file, name }) => (
                       <SheetClose asChild key={file.name}>
                         <Button
                           variant="ghost"
@@ -840,7 +849,7 @@ export function TopMenu({
                         >
                           <span className="flex w-full items-center justify-between gap-3">
                             <span className="truncate text-text-emphasis">
-                              {file.settings?.title ?? file.name.replace(/\.ink$/i, "")}
+                              {name}
                             </span>
                             {file.name === currentSaveFileName && (
                               <span className="text-[0.6875rem] text-accent-blue">open</span>
@@ -861,9 +870,9 @@ export function TopMenu({
                   </Button>
                 </SheetClose>
                 <SheetClose asChild>
-                  <Button variant="ghost" onClick={onSaveAs} className="justify-start gap-2">
-                    <SaveAll className="h-4 w-4" />
-                    Save a copy…
+                  <Button variant="ghost" onClick={onDuplicateProject} className="justify-start gap-2">
+                    <Copy className="h-4 w-4" />
+                    Duplicate project…
                   </Button>
                 </SheetClose>
                 <SheetClose asChild>

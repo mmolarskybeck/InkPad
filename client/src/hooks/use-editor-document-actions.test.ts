@@ -188,15 +188,21 @@ describe("useEditorDocumentActions", () => {
     deleteSpy.mockRestore();
   });
 
-  it("saves active multi-file project copies as .inkpad without flattening to the active ink file", async () => {
+  it.each([".ink", ".inkpad"] as const)("duplicates a project using %s browser storage", async (extension) => {
+    const hasMultipleFiles = extension === ".inkpad";
     const project = createSingleFileProject({
       id: "project-1",
       name: "Novel",
       fileName: "chapter1.ink",
-      content: "Chapter one",
+      content: hasMultipleFiles ? "# title: Story\nINCLUDE chapters/chapter2.ink\nChapter one" : "# title: Story\nChapter one",
     });
-    project.files["chapter2.ink"] = { content: "Chapter two" };
+    if (hasMultipleFiles) {
+      project.files["chapters/chapter2.ink"] = { content: "Chapter two" };
+    }
+    const sourceFilename = hasMultipleFiles ? "Novel.inkpad" : "chapter1.ink";
     const serializedProject = JSON.stringify(project);
+    await FileOperations.saveFile(sourceFilename, serializedProject, { title: "Story" });
+    await FileOperations.saveFile(`Novel-Copy${extension}`, "An existing project");
     const setCurrentDocument = vi.fn();
     const applyLoadedProjectFile = vi.fn(() => true);
     const { result } = renderHook(() => useEditorDocumentActions({
@@ -204,9 +210,9 @@ describe("useEditorDocumentActions", () => {
       setCurrentDocument,
       setRecentFiles: vi.fn(),
       applyLoadedProjectFile,
-      currentSaveFileName: "Novel.inkpad",
+      currentSaveFileName: sourceFilename,
       getCurrentSaveFile: vi.fn(() => ({
-        filename: "Novel.inkpad",
+        filename: sourceFilename,
         content: serializedProject,
       })),
       recoveredAt: null,
@@ -221,27 +227,37 @@ describe("useEditorDocumentActions", () => {
     }));
 
     await act(async () => {
-      result.current.openFileActionDialog("save-as");
+      result.current.openFileActionDialog("duplicate-project");
     });
 
-    expect(result.current.getFileActionExtension()).toBe(".inkpad");
+    expect(result.current.getFileActionExtension()).toBe(extension);
+    expect(result.current.getFileActionInitialName()).toBe("Novel (copy)");
 
     await act(async () => {
-      await result.current.handleConfirmFileAction("Novel Copy");
+      await result.current.handleConfirmFileAction("  Novel/Copy  ");
     });
 
-    const savedCopy = FileOperations.loadFile("Novel Copy.inkpad");
+    const copiedFilename = `Novel-Copy-2${extension}`;
+    const savedCopy = FileOperations.loadFile(copiedFilename);
     expect(savedCopy).not.toBeNull();
-    // A Save As copy is an independent project: fresh id, and the chosen
-    // name pins the export name. File contents are untouched.
     const copiedProject = parseInkProject(savedCopy!.content);
     expect(copiedProject.id).not.toBe(project.id);
-    expect(copiedProject.exportNameBase).toBe("Novel Copy");
-    expect(copiedProject.exportNameIsExplicit).toBe(true);
-    expect(copiedProject.files).toEqual(project.files);
-    expect(FileOperations.loadFile("Novel Copy.ink")).toBeNull();
+    expect(copiedProject.name).toBe("Novel/Copy");
+    expect(copiedProject.nameIsExplicit).toBe(true);
+    expect(savedCopy?.settings?.title).toBe("Story");
+    if (hasMultipleFiles) {
+      expect(copiedProject.exportNameBase).toBe("Novel-Copy-2");
+      expect(copiedProject.exportNameIsExplicit).toBe(true);
+      expect(copiedProject.entryFile).toBe(project.entryFile);
+      expect(copiedProject.files).toEqual(project.files);
+    } else {
+      expect(copiedProject.entryFile).toBe(copiedFilename);
+      expect(copiedProject.files).toEqual({ [copiedFilename]: project.files[project.entryFile] });
+    }
+    expect(FileOperations.loadFile(sourceFilename)?.content).toBe(serializedProject);
+    expect(FileOperations.loadFile(`Novel-Copy${extension}`)?.content).toBe("An existing project");
     expect(applyLoadedProjectFile).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Novel Copy.inkpad",
+      name: copiedFilename,
     }));
     expect(setCurrentDocument).not.toHaveBeenCalled();
   });
