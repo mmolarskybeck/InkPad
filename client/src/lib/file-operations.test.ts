@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileOperations } from "./file-operations";
 import { createSingleFileProject } from "./ink-project";
+import { LocalStorageBackend } from "./project-store/localstorage-backend";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -47,6 +48,25 @@ describe("FileOperations document lifecycle", () => {
   it("throws a clear error when used before init", () => {
     FileOperations.resetForTests();
     expect(() => FileOperations.getAllFiles()).toThrow(/init/);
+  });
+
+  it("waits for the durable result when a second save matches an in-flight save", async () => {
+    let rejectWrite!: (error: Error) => void;
+    const putFile = vi.spyOn(LocalStorageBackend.prototype, "putFile").mockImplementationOnce(() => (
+      new Promise<void>((_, reject) => { rejectWrite = reject; })
+    ));
+
+    try {
+      const first = FileOperations.saveFile("story.ink", "new");
+      const second = FileOperations.saveFile("story.ink", "new");
+      const failures = Promise.allSettled([first, second]);
+      await vi.waitFor(() => expect(putFile).toHaveBeenCalledOnce());
+      rejectWrite(new Error("Simulated write failure"));
+      expect((await failures).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+      expect(FileOperations.loadFile("story.ink")).toBeNull();
+    } finally {
+      putFile.mockRestore();
+    }
   });
 
   it("prefers a newer recovery draft for the active document", async () => {

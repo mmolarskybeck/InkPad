@@ -1,10 +1,10 @@
-import { forwardRef, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { forwardRef, Suspense, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import type { SaveState } from "@/hooks/use-autosave";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Sheet,
   SheetClose,
@@ -25,10 +25,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/kbd";
 import { toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
-import { Archive, CircleAlert, CircleCheckBig, CirclePause, ChevronDown, Clock, Copy, Download, LoaderCircle, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, Play, Settings, X, Menu, type LucideIcon } from "lucide-react";
+import { Archive, ChevronDown, Clock, Copy, Download, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, Play, Settings, Menu, type LucideIcon } from "lucide-react";
 import type { ShortcutKey } from "@/lib/keyboard-shortcuts";
 import { EditableTitle } from "@/components/ui/editable-title";
-import { StoryExportMenu } from "./story-export-menu";
+import { getStoryExportActions, StoryExportMenu } from "./story-export-menu";
+import { SaveDetailsPopover } from "./save-details-popover";
 import { lazyDialog } from "./dialog-load-error";
 import type { StoredInkDocument } from "@/lib/file-operations";
 import { tryParseInkProject } from "@/lib/ink-project";
@@ -179,7 +180,7 @@ interface TopMenuProps {
   isExporting?: boolean;
   hasMultipleFiles?: boolean;
   onNavigateToKnot?: (knotName: string) => void;
-  saveState?: "dirty" | "saving" | "saved" | "error" | "disabled";
+  saveState?: SaveState;
   openStorageDetailsSignal?: number;
   focusRequestedStorageDetails?: boolean;
   saveErrorMessage?: string;
@@ -228,12 +229,6 @@ export function TopMenu({
   // The dialog's code loads on first open, then stays mounted so it can animate closed.
   const [hasOpenedHtmlExport, setHasOpenedHtmlExport] = useState(false);
   if (isHtmlExportOpen && !hasOpenedHtmlExport) setHasOpenedHtmlExport(true);
-  const [isSaveDetailsOpen, setIsSaveDetailsOpen] = useState(false);
-  const skipSaveDetailsFocusRestoreRef = useRef(false);
-  const autoOpenedSaveDetailsRef = useRef(false);
-  const focusRequestedSaveDetailsRef = useRef(false);
-  const autoOpenReturnFocusRef = useRef<HTMLElement | null>(null);
-  const lastAutoOpenSignalRef = useRef(0);
   // Three toolbar tiers: labels (>=1120px), icon-only (md..1120px), and the
   // Run + hamburger sheet below md.
   const hasDesktopToolbar = useMediaQuery("(min-width: 768px)");
@@ -250,119 +245,16 @@ export function TopMenu({
   // "New ink file" hands focus to the inline rename in the files pane; skip the menu's focus restore.
   const skipNewMenuFocusRestoreRef = useRef(false);
 
-  // Keep current state visible; reduce the stable saved state to a check after confirmation.
-  const getSaveStatus = () => {
-    if (saveErrorMessage) return { label: "Save failed", announcement: "Save failed", kind: "error" as const };
-    switch (saveState) {
-      case "dirty":    return { label: "Saving…", announcement: "Saving changes", kind: "dirty" as const };
-      case "saving":   return { label: "Saving…", announcement: "Saving changes", kind: "saving" as const };
-      case "error":    return { label: "Save failed", announcement: "Save failed", kind: "error" as const };
-      case "disabled": return { label: "Autosave disabled", compactLabel: "Autosave off", announcement: "Autosave disabled", kind: "disabled" as const };
-      default:         return { label: "Saved", announcement: "Autosaved in this browser", kind: "saved" as const };
-    }
-  };
-
-  const saveStatus = getSaveStatus();
-  const exportsProjectBackup = hasMultipleFiles && Boolean(onExportProject);
-  const backupActionLabel = exportsProjectBackup ? "Export project backup" : "Export story backup";
-  const backupDescription = exportsProjectBackup
-    ? "Export an .inkpad file to keep a separate copy of this project."
-    : "Export an .ink file to keep a separate copy of this story.";
-  const saveDetailsHeading = saveStatus.kind === "saved"
-    ? "Saved in this browser"
-    : saveStatus.kind === "error"
-      ? "Couldn’t save changes"
-      : saveStatus.kind === "disabled"
-        ? "Autosave unavailable"
-        : "Saving changes";
-  const saveDetailsMessage = saveStatus.kind === "saved"
-    ? "Your work is saved automatically in this browser, without an account or cloud storage."
-    : saveStatus.kind === "error"
-      ? `Your latest changes weren’t saved in this browser. ${saveErrorMessage ?? "An error prevented saving your latest changes."}`
-      : saveStatus.kind === "disabled"
-        ? "Autosave is unavailable in this browser. Export a backup to keep a separate copy."
-        : saveStatus.kind === "dirty"
-          ? "Your latest changes are waiting to be saved in this browser."
-          : "InkPad is saving your latest changes in this browser.";
-  const saveDetailsBackupMessage = saveStatus.kind === "saved"
-    ? `Export your ${exportsProjectBackup ? "project" : "story"} regularly to keep a separate copy. Your browser can clear saved projects.`
-    : saveStatus.kind === "error"
-      ? "Export a backup just in case. Clearing browser data may remove saved projects."
-      : saveStatus.kind === "disabled"
-        ? "Export a backup to keep a separate copy. Clearing browser data may remove saved projects."
-        : "You can export a backup at any time. Clearing browser data may remove saved projects.";
-  const saveDetailsIcon = saveStatus.kind === "saved"
-    ? CircleCheckBig
-    : saveStatus.kind === "error"
-      ? CircleAlert
-      : saveStatus.kind === "disabled"
-        ? CirclePause
-        : LoaderCircle;
-  const SaveDetailsIcon = saveDetailsIcon;
-  const [showSavedConfirmation, setShowSavedConfirmation] = useState(true);
-  const previousSaveStateRef = useRef(saveStatus.kind);
-  const [showCheckAnimation, setShowCheckAnimation] = useState(false);
-
-  useEffect(() => {
-    if (openStorageDetailsSignal <= lastAutoOpenSignalRef.current) return;
-    lastAutoOpenSignalRef.current = openStorageDetailsSignal;
-    autoOpenReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    autoOpenedSaveDetailsRef.current = true;
-    focusRequestedSaveDetailsRef.current = focusRequestedStorageDetails;
-    setIsSaveDetailsOpen(true);
-  }, [openStorageDetailsSignal, focusRequestedStorageDetails]);
-
-  useEffect(() => {
-    if (!isSaveDetailsOpen || !autoOpenedSaveDetailsRef.current) return;
-    const closeFromEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setIsSaveDetailsOpen(false);
-    };
-    document.addEventListener("keydown", closeFromEscape, true);
-    return () => document.removeEventListener("keydown", closeFromEscape, true);
-  }, [isSaveDetailsOpen]);
-
-  useEffect(() => {
-    if (saveStatus.kind !== "saved") {
-      setShowSavedConfirmation(true);
-      return;
-    }
-
-    setShowSavedConfirmation(true);
-    const timeout = window.setTimeout(() => setShowSavedConfirmation(false), 3500);
-    return () => window.clearTimeout(timeout);
-  }, [saveStatus.kind]);
-
-  useLayoutEffect(() => {
-    const justSaved = saveStatus.kind === "saved" && previousSaveStateRef.current !== "saved";
-    previousSaveStateRef.current = saveStatus.kind;
-    if (!justSaved) {
-      if (saveStatus.kind !== "saved") setShowCheckAnimation(false);
-      return;
-    }
-    setShowCheckAnimation(true);
-    const timeout = window.setTimeout(() => setShowCheckAnimation(false), 550);
-    return () => window.clearTimeout(timeout);
-  }, [saveStatus.kind]);
-
-  const handleExportBackup = () => {
-    setIsSaveDetailsOpen(false);
-    window.setTimeout(() => {
-      if (exportsProjectBackup && onExportProject) {
-        void onExportProject();
-      } else {
-        void onExportInk();
-      }
-    }, 0);
-  };
-
-  const handleManageSavedProjects = () => {
-    skipSaveDetailsFocusRestoreRef.current = true;
-    setIsSaveDetailsOpen(false);
-    window.setTimeout(onManageSaves, 0);
-  };
+  const exportActions = getStoryExportActions({
+    onExportInk,
+    onExportProject,
+    onExportProjectZip,
+    onExportJson,
+    onConfigureHtml: () => setIsHtmlExportOpen(true),
+    hasMultipleFiles,
+    isExporting,
+  });
+  const projectBackup = exportActions.source.find(({ id }) => id === "project");
 
   const hasKnots = knots.length > 0;
 
@@ -525,89 +417,17 @@ export function TopMenu({
               onTitleChange={onTitleChange}
               className="h-8 min-w-0 flex-initial px-1"
             />
-            <span role="status" aria-live="polite" className="sr-only">{saveStatus.announcement}</span>
-            <Popover open={isSaveDetailsOpen} onOpenChange={setIsSaveDetailsOpen}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`${saveStatus.announcement}. Storage and export details`}
-                      className="flex h-9 w-[6.5rem] shrink-0 items-center gap-1.5 rounded-sm px-1 text-left text-text-secondary hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
-                      data-testid="save-status-trigger"
-                    >
-                      {saveStatus.kind === "dirty" || saveStatus.kind === "saving" ? <LoaderCircle className="save-status-spinner h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" /> : null}
-                      {saveStatus.kind === "saved" ? (
-                        <svg className="save-status-check h-4 w-4 shrink-0 text-success" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path className={cn("save-status-check-path", showCheckAnimation && "is-animating")} d="m5 12 4 4L19 6" pathLength={1} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      ) : null}
-                      {saveStatus.kind === "error" ? <CircleAlert className="h-3.5 w-3.5 shrink-0 text-error" aria-hidden="true" /> : null}
-                      {saveStatus.kind === "disabled" ? <CirclePause className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" /> : null}
-                      {(saveStatus.kind === "saved" && showSavedConfirmation)
-                        || saveStatus.kind === "error"
-                        || saveStatus.kind === "disabled"
-                        || saveStatus.kind === "dirty"
-                        || saveStatus.kind === "saving" ? (
-                        <span className={cn("whitespace-nowrap text-[0.6875rem] font-medium leading-tight md:text-xs", saveStatus.kind === "error" && "text-error")}>
-                          {saveStatus.kind === "dirty" || saveStatus.kind === "saving"
-                            ? saveStatus.label
-                            : saveStatus.kind === "saved" ? "Saved" : saveStatus.kind === "disabled" && !showSaveLabels ? saveStatus.compactLabel : saveStatus.label}
-                        </span>
-                      ) : null}
-                    </button>
-                  </PopoverTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{saveStatus.announcement}. Open for storage and export details.</TooltipContent>
-              </Tooltip>
-              <PopoverContent
-                side="bottom"
-                align="start"
-                sideOffset={8}
-                collisionPadding={12}
-                aria-labelledby="save-storage-details-title"
-                onOpenAutoFocus={(event) => {
-                  if (autoOpenedSaveDetailsRef.current && !focusRequestedSaveDetailsRef.current) event.preventDefault();
-                }}
-                onCloseAutoFocus={(event) => {
-                  if (autoOpenedSaveDetailsRef.current) {
-                    event.preventDefault();
-                    if (focusRequestedSaveDetailsRef.current || (event.currentTarget instanceof HTMLElement && event.currentTarget.contains(document.activeElement))) {
-                      autoOpenReturnFocusRef.current?.focus({ preventScroll: true });
-                    }
-                    autoOpenedSaveDetailsRef.current = false;
-                  }
-                  if (skipSaveDetailsFocusRestoreRef.current) {
-                    event.preventDefault();
-                    skipSaveDetailsFocusRestoreRef.current = false;
-                  }
-                }}
-                className="w-[min(20rem,calc(100vw-2rem))] space-y-3 p-3 text-left text-sm leading-relaxed text-text-primary"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <h2 id="save-storage-details-title" className="flex min-w-0 items-center gap-2 text-[0.875rem] font-semibold leading-tight text-text-emphasis">
-                    <SaveDetailsIcon className={cn("h-4 w-4 shrink-0", saveStatus.kind === "saved" && "text-success", saveStatus.kind === "error" && "text-error", saveStatus.kind === "disabled" && "text-warning", (saveStatus.kind === "saving" || saveStatus.kind === "dirty") && "save-status-spinner text-text-secondary")} aria-hidden="true" />
-                    {saveDetailsHeading}
-                  </h2>
-                  <Button type="button" variant="ghost" size="icon" aria-label="Close save and backup details" className="-mr-1 h-7 w-7 shrink-0" onClick={() => setIsSaveDetailsOpen(false)}>
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </div>
-                <p className={saveStatus.kind === "error" ? "text-error" : undefined}>{saveDetailsMessage}</p>
-                <p>{saveDetailsBackupMessage}</p>
-                <div className="space-y-2 border-t border-border-color pt-3">
-                  <p>{backupDescription}</p>
-                  <Button type="button" onClick={handleExportBackup} disabled={isExporting} className="h-9 w-full justify-start text-sm font-medium">
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    {isExporting ? "Preparing…" : backupActionLabel}
-                  </Button>
-                  <Button type="button" variant="ghost" onClick={handleManageSavedProjects} className="h-9 w-full justify-start text-sm font-medium">
-                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                    Manage projects
-                  </Button>
-                </div>
-              </PopoverContent>
-            </Popover>
+            <SaveDetailsPopover
+              saveState={saveState}
+              saveErrorMessage={saveErrorMessage}
+              openStorageDetailsSignal={openStorageDetailsSignal}
+              focusRequestedStorageDetails={focusRequestedStorageDetails}
+              showSaveLabels={showSaveLabels}
+              isExporting={isExporting}
+              onManageSaves={onManageSaves}
+              exportsProjectBackup={Boolean(projectBackup)}
+              onExportBackup={projectBackup?.onSelect ?? onExportInk}
+            />
           </div>
         </div>
         
@@ -651,16 +471,7 @@ export function TopMenu({
 
           <div className="mx-1 h-4 w-px bg-border-color" />
           
-          <StoryExportMenu
-            onExportInk={onExportInk}
-            onExportProject={onExportProject}
-            onExportProjectZip={onExportProjectZip}
-            onExportJson={onExportJson}
-            onConfigureHtml={() => setIsHtmlExportOpen(true)}
-            hasMultipleFiles={hasMultipleFiles}
-            isExporting={isExporting}
-            iconOnly={!showLabels}
-          />
+          <StoryExportMenu actions={exportActions} iconOnly={!showLabels} />
 
           <div className="mx-1 h-4 w-px bg-border-color" />
 
@@ -903,43 +714,32 @@ export function TopMenu({
                   open={isMobileExportOpen}
                   onToggle={() => setIsMobileExportOpen((open) => !open)}
                 >
-                  <SheetClose asChild>
-                    <Button variant="ghost" onClick={onExportInk} disabled={isExporting} className="justify-start">
-                      Current .ink file
-                    </Button>
-                  </SheetClose>
-                  {hasMultipleFiles && onExportProject && (
-                    <>
-                      <SheetClose asChild>
-                        <Button variant="ghost" onClick={onExportProject} disabled={isExporting} className="justify-start">
-                          Full .inkpad project
+                  {[...exportActions.source, ...exportActions.build].map(({ id, mobileTitle, disabled, onSelect }) => {
+                    if (id === "html") {
+                      return (
+                        <Button
+                          key={id}
+                          variant="ghost"
+                          disabled={disabled}
+                          className="justify-start"
+                          onClick={() => {
+                            setIsMobileMenuOpen(false);
+                            onSelect();
+                          }}
+                        >
+                          {mobileTitle}
+                        </Button>
+                      );
+                    }
+
+                    return (
+                      <SheetClose asChild key={id}>
+                        <Button variant="ghost" onClick={onSelect} disabled={disabled} className="justify-start">
+                          {mobileTitle}
                         </Button>
                       </SheetClose>
-                      {onExportProjectZip && (
-                        <SheetClose asChild>
-                          <Button variant="ghost" onClick={onExportProjectZip} disabled={isExporting} className="justify-start">
-                            Project ZIP
-                          </Button>
-                        </SheetClose>
-                      )}
-                    </>
-                  )}
-                  <SheetClose asChild>
-                    <Button variant="ghost" onClick={onExportJson} disabled={isExporting} className="justify-start">
-                      JSON
-                    </Button>
-                  </SheetClose>
-                  <Button
-                    variant="ghost"
-                    disabled={isExporting}
-                    className="justify-start"
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      setIsHtmlExportOpen(true);
-                    }}
-                  >
-                    Playable HTML
-                  </Button>
+                    );
+                  })}
                 </MobileMenuDisclosure>
               </div>
 

@@ -1,51 +1,20 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { CodeMirrorEditorHandle } from "@/components/editor/codemirror-editor";
-import {
-  FileOperations,
-  type StoredStorySettings,
-} from "@/lib/file-operations";
+import { FileOperations } from "@/lib/file-operations";
+import type { SaveSnapshot } from "./use-autosave";
 
-interface UseEditorSourceBufferOptions {
-  editorRef: RefObject<CodeMirrorEditorHandle>;
-  fileName: string;
-  source: string;
-  onSourceCommit: (source: string) => void;
-}
-
-export function useEditorSourceBuffer({
-  editorRef,
-  fileName,
-  source,
-  onSourceCommit,
-}: UseEditorSourceBufferOptions) {
-  const latestSourceRef = useRef(source);
+export function useEditorSourceBuffer(
+  editorRef: RefObject<CodeMirrorEditorHandle>,
+  source: string,
+) {
   const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRecoveryRef = useRef<{
-    filename: string;
-    source: string;
-    settings?: StoredStorySettings;
+    getSnapshot: () => SaveSnapshot;
+    previousStorageKey: string | null;
   } | null>(null);
-  const onSourceCommitRef = useRef(onSourceCommit);
-
-  useEffect(() => {
-    onSourceCommitRef.current = onSourceCommit;
-  }, [onSourceCommit]);
-
-  const flushSourceState = useCallback(() => {
-    onSourceCommitRef.current(latestSourceRef.current);
-  }, []);
-
-  const scheduleSourceState = useCallback((nextSource: string) => {
-    latestSourceRef.current = nextSource;
-    onSourceCommitRef.current(nextSource);
-  }, []);
-
-  const resetBufferedSource = useCallback((nextSource: string) => {
-    latestSourceRef.current = nextSource;
-  }, []);
 
   const cancelPendingRecoveryDraft = useCallback(() => {
-    if (recoveryTimerRef.current) {
+    if (recoveryTimerRef.current !== null) {
       clearTimeout(recoveryTimerRef.current);
       recoveryTimerRef.current = null;
     }
@@ -53,40 +22,24 @@ export function useEditorSourceBuffer({
   }, []);
 
   const flushRecoveryDraft = useCallback(() => {
-    if (recoveryTimerRef.current) {
-      clearTimeout(recoveryTimerRef.current);
-      recoveryTimerRef.current = null;
-    }
     const draft = pendingRecoveryRef.current;
+    cancelPendingRecoveryDraft();
     if (!draft) return;
-    FileOperations.saveRecoveryDraft(draft.filename, draft.source, draft.settings);
-    pendingRecoveryRef.current = null;
-  }, []);
+    const { fileName, content, settings } = draft.getSnapshot();
+    FileOperations.saveRecoveryDraft(fileName, content, settings, draft.previousStorageKey);
+  }, [cancelPendingRecoveryDraft]);
 
-  const scheduleRecoveryDraft = useCallback((
-    draftFileName: string,
-    nextSource: string,
-    settings?: StoredStorySettings,
-  ) => {
-    pendingRecoveryRef.current = { filename: draftFileName, source: nextSource, settings };
-    if (recoveryTimerRef.current) clearTimeout(recoveryTimerRef.current);
-    recoveryTimerRef.current = setTimeout(() => {
-      recoveryTimerRef.current = null;
-      const draft = pendingRecoveryRef.current;
-      if (!draft) return;
-      FileOperations.saveRecoveryDraft(draft.filename, draft.source, draft.settings);
-      pendingRecoveryRef.current = null;
-    }, 500);
-  }, []);
+  const scheduleRecoveryDraft = useCallback((getSnapshot: () => SaveSnapshot, previousStorageKey: string | null) => {
+    cancelPendingRecoveryDraft();
+    pendingRecoveryRef.current = { getSnapshot, previousStorageKey };
+    recoveryTimerRef.current = setTimeout(flushRecoveryDraft, 500);
+  }, [cancelPendingRecoveryDraft, flushRecoveryDraft]);
 
-  const getCurrentSource = useCallback(() => (
-    editorRef.current?.getValue() || latestSourceRef.current || source
-  ), [editorRef, source]);
+  const getCurrentSource = useCallback(() => editorRef.current?.getValue() ?? source, [editorRef, source]);
 
   useEffect(() => {
     const flushAll = () => {
       editorRef.current?.flushChanges();
-      flushSourceState();
       flushRecoveryDraft();
     };
     const handleVisibilityChange = () => {
@@ -102,17 +55,7 @@ export function useEditorSourceBuffer({
       window.removeEventListener("beforeunload", flushAll);
       flushAll();
     };
-  }, [editorRef, flushRecoveryDraft, flushSourceState]);
+  }, [editorRef, flushRecoveryDraft]);
 
-  useEffect(() => {
-    latestSourceRef.current = source;
-  }, [fileName, source]);
-
-  return {
-    scheduleSourceState,
-    resetBufferedSource,
-    cancelPendingRecoveryDraft,
-    scheduleRecoveryDraft,
-    getCurrentSource,
-  };
+  return { cancelPendingRecoveryDraft, getCurrentSource, scheduleRecoveryDraft };
 }

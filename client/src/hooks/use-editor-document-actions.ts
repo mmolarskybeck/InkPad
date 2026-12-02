@@ -1,331 +1,126 @@
-import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
-import type { FileActionMode } from "@/components/editor/file-action-dialog";
-import { useFileImport } from "@/features/files/useFileImport";
-import type { ImportedFile } from "@/features/files/useFileImport";
-import type { AutosaveStatus } from "@/hooks/use-autosave";
+import { useCallback, useState } from "react";
+import { useFileImport, type ImportedFile } from "@/features/files/useFileImport";
 import { toast } from "sonner";
-import {
-  FileOperations,
-  type StoredInkDocument,
-  type StoredStorySettings,
-} from "@/lib/file-operations";
-import {
-  trackImportClicked,
-  trackProjectCreated,
-  trackProjectSavedLocal,
-} from "@/lib/analytics";
+import { FileOperations, type StoredInkDocument, type StoredStorySettings } from "@/lib/file-operations";
+import { trackImportClicked, trackProjectCreated, trackProjectSavedLocal } from "@/lib/analytics";
+import { readEditorProject, projectSaveSnapshot } from "@/lib/editor-project";
 import { getDisplayTitleFromFilename, getFilename } from "@/lib/filename-utils";
-import { createInkDocumentId } from "@/lib/ink-document-id";
-import { createSingleFileProject, getProjectStorageName, parseInkProject, retargetProjectForCopy, tryParseInkProject } from "@/lib/ink-project";
-import type { InkDocument } from "@/types/ink-document";
+import { createSingleFileProject, getProjectStorageName, parseInkProject, retargetProjectForCopy } from "@/lib/ink-project";
 import type { InkProject } from "@/types/ink-project";
 
-export interface PendingDocumentAction {
+interface PendingDocumentAction {
   label: string;
   run: () => void;
 }
 
-export interface FileActionRequest {
-  mode: FileActionMode;
-  fileName?: string;
-}
-
 interface UseEditorDocumentActionsOptions {
-  currentDocument: InkDocument;
-  setCurrentDocument: Dispatch<SetStateAction<InkDocument>>;
-  setRecentFiles: Dispatch<SetStateAction<StoredInkDocument[]>>;
-  applyLoadedProjectFile?: (file: StoredInkDocument) => boolean;
-  currentSaveFileName?: string;
-  getCurrentSaveFile?: () => { filename: string; content: string };
-  /** Project-aware save; when provided, saveCurrentDocument delegates to it. */
-  persistCurrentSave?: (showToast?: boolean) => Promise<boolean>;
-  /** Project-aware rename of the open file; when provided, renameCurrentDocument delegates to it. */
-  renameActiveDocument?: (requestedName: string) => Promise<{ nextFilename: string; sourceName: string }>;
+  project: InkProject;
+  settings: StoredStorySettings;
+  storageKey: string;
+  getLiveProject: () => InkProject;
+  openProject: (project: InkProject, settings: StoredStorySettings, storageKey: string | null) => void;
+  saveCurrentDocument: () => Promise<boolean>;
+  hasUnsavedChanges: () => boolean;
   recoveredAt: number | null;
-  setRecoveredAt: Dispatch<SetStateAction<number | null>>;
-  setIsRecoveryBannerDismissed: Dispatch<SetStateAction<boolean>>;
-  autosave: AutosaveStatus;
-  getCurrentSource: () => string;
-  cancelPendingRecoveryDraft: () => void;
-  resetBufferedSource: (source: string) => void;
-  compileLive: (source: string) => void;
-  stopStory: () => void;
-}
-
-type InkStorageExtension = ".ink" | ".inkpad";
-
-function stripInkStorageExtension(input: string): string {
-  return input.trim().replace(/\.(?:inkpad|ink)$/i, "");
-}
-
-function getInkStorageFilenameFromInput(input: string, extension: InkStorageExtension): string {
-  return getFilename(stripInkStorageExtension(input), extension);
-}
-
-function getStoredProjectFileCount(content: string): number | null {
-  const project = tryParseInkProject(content);
-  return project ? Object.keys(project.files).length : null;
-}
-
-function getStorageExtensionForContent(content: string): InkStorageExtension {
-  const projectFileCount = getStoredProjectFileCount(content);
-  return projectFileCount !== null && projectFileCount > 1 ? ".inkpad" : ".ink";
-}
-
-function getStoredSettings(document: InkDocument): StoredStorySettings {
-  return {
-    title: document.title,
-    author: document.author,
-    htmlExport: document.htmlExport,
-    storyTypeface: document.storyTypeface,
-    previewMode: document.previewMode,
-  };
+  discardRecoveryDraft: () => void;
 }
 
 export function useEditorDocumentActions({
-  currentDocument,
-  setCurrentDocument,
-  setRecentFiles,
-  applyLoadedProjectFile,
-  currentSaveFileName = currentDocument.filename,
-  getCurrentSaveFile,
-  persistCurrentSave,
-  renameActiveDocument,
+  project,
+  settings,
+  storageKey,
+  getLiveProject,
+  openProject,
+  saveCurrentDocument,
+  hasUnsavedChanges,
   recoveredAt,
-  setRecoveredAt,
-  setIsRecoveryBannerDismissed,
-  autosave,
-  getCurrentSource,
-  cancelPendingRecoveryDraft,
-  resetBufferedSource,
-  compileLive,
-  stopStory,
+  discardRecoveryDraft,
 }: UseEditorDocumentActionsOptions) {
   const [pendingAction, setPendingAction] = useState<PendingDocumentAction | null>(null);
   const [isSavingBeforeAction, setIsSavingBeforeAction] = useState(false);
-  const [fileAction, setFileAction] = useState<FileActionRequest | null>(null);
+  const [isDuplicateProjectOpen, setIsDuplicateProjectOpen] = useState(false);
   const [isLocalSavesOpen, setIsLocalSavesOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
   const requestGuardedAction = useCallback((label: string, run: () => void) => {
-    const unguarded = autosave.saveState === "saved" || autosave.saveState === "disabled";
-    if (!unguarded || recoveredAt !== null) {
+    if (recoveredAt !== null || hasUnsavedChanges()) {
       setPendingAction({ label, run });
-      return;
+    } else {
+      run();
     }
-    run();
-  }, [autosave.saveState, recoveredAt]);
+  }, [hasUnsavedChanges, recoveredAt]);
 
-  const saveCurrentDocument = useCallback(async (showToast = false): Promise<boolean> => {
-    if (persistCurrentSave) {
-      return persistCurrentSave(showToast);
-    }
+  const openStoredProject = useCallback((file: StoredInkDocument) => {
+    const { project: loaded, settings: loadedSettings } = readEditorProject(file);
+    openProject(loaded, loadedSettings, file.name);
+  }, [openProject]);
 
-    const currentSource = getCurrentSource();
-    try {
-      await FileOperations.saveFile(
-        currentDocument.filename,
-        currentSource,
-        getStoredSettings(currentDocument),
-      );
-      autosave.markSaved(currentDocument.filename, currentSource);
-      cancelPendingRecoveryDraft();
-      FileOperations.clearRecoveryDraft(currentDocument.filename);
-      setRecoveredAt(null);
-      setIsRecoveryBannerDismissed(false);
-      resetBufferedSource(currentSource);
-      setCurrentDocument((document) => ({
-        ...document,
-        source: currentSource,
-        updatedAt: Date.now(),
-        lastSavedAt: Date.now(),
-      }));
-      setRecentFiles(FileOperations.getAllFiles());
-      trackProjectSavedLocal({ storage: "local_storage", storyText: currentSource });
-      if (showToast) {
-        toast.success(`Saved ${currentDocument.filename}`);
-      }
-      return true;
-    } catch (error) {
-      toast.error("Save failed", {
-        id: "save-error",
-        description: error instanceof Error ? error.message : "Unknown error",
-      });
-      return false;
-    }
-  }, [
-    autosave,
-    cancelPendingRecoveryDraft,
-    currentDocument.author,
-    currentDocument.filename,
-    currentDocument.htmlExport,
-    currentDocument.previewMode,
-    currentDocument.storyTypeface,
-    currentDocument.title,
-    getCurrentSource,
-    resetBufferedSource,
-    persistCurrentSave,
-    setCurrentDocument,
-    setIsRecoveryBannerDismissed,
-    setRecentFiles,
-    setRecoveredAt,
-  ]);
-
-  const applyLoadedDocument = useCallback((
-    filename: string,
-    source: string,
-    savedAt?: number,
-    settings?: StoredStorySettings,
-  ) => {
-    cancelPendingRecoveryDraft();
-    resetBufferedSource(source);
-    FileOperations.setActiveFile(filename);
-    FileOperations.clearRecoveryDraft(filename);
-    setRecoveredAt(null);
-    setIsRecoveryBannerDismissed(false);
-    setCurrentDocument({
-      id: createInkDocumentId(),
-      filename,
-      title: settings?.title ?? getDisplayTitleFromFilename(filename),
-      source,
-      author: settings?.author ?? "",
-      htmlExport: settings?.htmlExport,
-      storyTypeface: settings?.storyTypeface ?? settings?.htmlExport?.font,
-      previewMode: settings?.previewMode ?? "transcript",
-      updatedAt: Date.now(),
-      lastSavedAt: savedAt,
-    });
-    setRecentFiles(FileOperations.getAllFiles());
-    stopStory();
-    compileLive(source);
-  }, [
-    cancelPendingRecoveryDraft,
-    compileLive,
-    resetBufferedSource,
-    setCurrentDocument,
-    setIsRecoveryBannerDismissed,
-    setRecentFiles,
-    setRecoveredAt,
-    stopStory,
-  ]);
-
-  const applyLoadedFile = useCallback((file: StoredInkDocument) => {
-    if (applyLoadedProjectFile?.(file)) {
-      return;
-    }
-
-    applyLoadedDocument(
-      file.name,
-      file.content,
-      file.lastSavedAt ?? file.lastModified,
-      file.settings,
-    );
-  }, [applyLoadedDocument, applyLoadedProjectFile]);
-
-  const handleLoad = useCallback(async (importedFile: ImportedFile) => {
-    const { importedFilename: filename, importedSource, kind } = importedFile;
+  const handleLoad = useCallback(async ({ importedFilename, importedSource, kind }: ImportedFile) => {
+    let importedProject: InkProject;
+    let importedSettings: StoredStorySettings;
     if (kind === "archive") {
       if (!(importedSource instanceof ArrayBuffer)) {
         throw new Error("Could not read this project archive.");
       }
 
       const { parseInkPadBundle } = await import("@/lib/inkpad-bundle");
-      let importedProject: InkProject;
-      let importedSettings: StoredStorySettings | undefined;
       try {
-        const parsedBundle = await parseInkPadBundle(importedSource);
-        importedProject = parsedBundle.project;
-        importedSettings = parsedBundle.settings;
+        const bundle = await parseInkPadBundle(importedSource);
+        importedProject = bundle.project;
+        importedSettings = bundle.settings ?? {};
       } catch (bundleError) {
         try {
           importedProject = parseInkProject(new TextDecoder().decode(importedSource));
+          importedSettings = {};
         } catch {
           throw bundleError;
         }
       }
-      const project = importedProject;
-      const settings = importedSettings;
-      const storageName = getProjectStorageName(project);
-      const content = JSON.stringify(project, null, 2);
-      cancelPendingRecoveryDraft();
-      resetBufferedSource(project.files[project.entryFile]?.content ?? "");
-      FileOperations.saveRecoveryDraft(storageName, content, settings);
-      const opened = applyLoadedProjectFile?.({
-        name: storageName,
-        content,
-        settings,
-        lastModified: Date.now(),
-      });
-      if (!opened) {
-        throw new Error("This InkPad project could not be opened.");
+
+      const name = getProjectStorageName(importedProject);
+      const availableName = FileOperations.getAvailableFileName(name);
+      if (availableName !== name) {
+        importedProject = retargetProjectForCopy(importedProject, importedProject.name, availableName);
       }
-      trackProjectCreated("import");
-      return;
+    } else {
+      const fileName = FileOperations.getAvailableFileName(importedFilename);
+      const source = typeof importedSource === "string" ? importedSource : new TextDecoder().decode(importedSource);
+      importedProject = createSingleFileProject({
+        name: getDisplayTitleFromFilename(importedFilename),
+        fileName,
+        content: source,
+      });
+      importedSettings = {};
     }
 
-    const source = typeof importedSource === "string"
-      ? importedSource
-      : new TextDecoder().decode(importedSource);
-    cancelPendingRecoveryDraft();
-    resetBufferedSource(source);
-    FileOperations.saveRecoveryDraft(filename, source);
-    setCurrentDocument({
-      id: createInkDocumentId(),
-      filename,
-      title: getDisplayTitleFromFilename(filename),
-      source,
-      namingExplicit: false,
-      author: "",
-      previewMode: "transcript",
-      updatedAt: Date.now(),
-    });
+    const nextSettings: StoredStorySettings = {
+      ...importedSettings,
+      title: importedSettings.title ?? importedProject.name,
+      previewMode: importedSettings.previewMode ?? "transcript",
+    };
+    const snapshot = projectSaveSnapshot(importedProject, nextSettings);
+    openProject(importedProject, nextSettings, null);
+    FileOperations.saveRecoveryDraft(snapshot.fileName, snapshot.content, snapshot.settings);
     trackProjectCreated("import");
-    stopStory();
-    compileLive(source);
-  }, [
-    applyLoadedProjectFile,
-    cancelPendingRecoveryDraft,
-    compileLive,
-    resetBufferedSource,
-    setCurrentDocument,
-    stopStory,
-  ]);
+  }, [openProject]);
 
-  const createNewDocument = useCallback(() => {
-    cancelPendingRecoveryDraft();
-    resetBufferedSource("");
-    setRecoveredAt(null);
-    setIsRecoveryBannerDismissed(false);
-    stopStory();
-    setCurrentDocument({
-      id: createInkDocumentId(),
-      filename: "untitled.ink",
-      title: "Untitled",
-      source: "",
-      namingExplicit: false,
-      author: "",
-      previewMode: "transcript",
-      updatedAt: Date.now(),
+  const createNewProject = useCallback(() => {
+    const next = createSingleFileProject({
+      name: "Untitled",
+      fileName: FileOperations.getAvailableFileName("untitled.ink"),
+      content: "",
     });
+    openProject(next, { title: "Untitled", author: "", previewMode: "transcript" }, null);
     trackProjectCreated("blank");
-  }, [
-    cancelPendingRecoveryDraft,
-    resetBufferedSource,
-    setCurrentDocument,
-    setIsRecoveryBannerDismissed,
-    setRecoveredAt,
-    stopStory,
-  ]);
+  }, [openProject]);
 
   const handleNew = useCallback(() => {
-    requestGuardedAction("create a new story", createNewDocument);
-  }, [createNewDocument, requestGuardedAction]);
+    requestGuardedAction("create a new story", createNewProject);
+  }, [createNewProject, requestGuardedAction]);
 
   const importFromDisk = useFileImport({
     onLoad: handleLoad,
-    onError: (message) => {
-      toast.error("Import failed", { description: message });
-    },
+    onError: (message) => toast.error("Import failed", { description: message }),
   });
 
   const handleOpenFromDisk = useCallback(() => {
@@ -338,12 +133,11 @@ export function useEditorDocumentActions({
       const file = FileOperations.loadFile(fileName);
       if (!file) {
         toast.error("Could not open file", { description: `${fileName} is no longer available in local storage.` });
-        setRecentFiles(FileOperations.getAllFiles());
         return;
       }
-      applyLoadedFile(file);
+      openStoredProject(file);
     });
-  }, [applyLoadedFile, requestGuardedAction, setRecentFiles]);
+  }, [openStoredProject, requestGuardedAction]);
 
   const handleOpenManagedFile = useCallback((fileName: string) => {
     setIsLocalSavesOpen(false);
@@ -353,204 +147,58 @@ export function useEditorDocumentActions({
   const handleSaveAndContinue = useCallback(async () => {
     if (!pendingAction) return;
     setIsSavingBeforeAction(true);
-    const saved = await saveCurrentDocument(false);
-    setIsSavingBeforeAction(false);
-    if (saved) {
-      const action = pendingAction;
-      setPendingAction(null);
-      action.run();
+    try {
+      if (await saveCurrentDocument()) {
+        setPendingAction(null);
+        pendingAction.run();
+      }
+    } finally {
+      setIsSavingBeforeAction(false);
     }
   }, [pendingAction, saveCurrentDocument]);
 
   const handleDiscardAndContinue = useCallback(() => {
     if (!pendingAction) return;
-    const action = pendingAction;
-    cancelPendingRecoveryDraft();
-    resetBufferedSource(currentDocument.source);
-    FileOperations.clearRecoveryDraft(currentDocument.filename);
-    setRecoveredAt(null);
-    setIsRecoveryBannerDismissed(false);
+    discardRecoveryDraft();
     setPendingAction(null);
-    action.run();
-  }, [
-    cancelPendingRecoveryDraft,
-    currentDocument.filename,
-    currentDocument.htmlExport,
-    currentDocument.source,
-    pendingAction,
-    resetBufferedSource,
-    setIsRecoveryBannerDismissed,
-    setRecoveredAt,
-  ]);
+    pendingAction.run();
+  }, [discardRecoveryDraft, pendingAction]);
 
-  const openFileActionDialog = useCallback((mode: FileActionMode, fileName?: string) => {
-    setFileAction({ mode, fileName });
-  }, []);
+  const duplicateProjectExtension: ".inkpad" | ".ink" = Object.keys(project.files).length > 1 ? ".inkpad" : ".ink";
+  const handleDuplicateProject = useCallback(() => setIsDuplicateProjectOpen(true), []);
 
-  const handleDuplicateProject = useCallback(() => openFileActionDialog("duplicate-project"), [openFileActionDialog]);
-
-  const getFileActionExtension = useCallback((): InkStorageExtension => {
-    if (!fileAction) {
-      return currentSaveFileName.toLowerCase().endsWith(".inkpad") ? ".inkpad" : ".ink";
-    }
-
-    if (fileAction.mode === "add-file") {
-      return ".ink";
-    }
-
-    if (fileAction.mode === "duplicate-project") {
-      const currentSaveFile = getCurrentSaveFile?.();
-      return currentSaveFile
-        ? getStorageExtensionForContent(currentSaveFile.content)
-        : currentSaveFileName.toLowerCase().endsWith(".inkpad") ? ".inkpad" : ".ink";
-    }
-
-    const sourceFile = FileOperations.loadFile(fileAction.fileName ?? currentSaveFileName);
-    return sourceFile ? getStorageExtensionForContent(sourceFile.content) : ".ink";
-  }, [currentSaveFileName, fileAction, getCurrentSaveFile]);
-
-  const getFileActionInitialName = useCallback(() => {
-    if (!fileAction) return currentDocument.filename;
-    if (fileAction.mode === "duplicate-project") {
-      const currentSaveFile = getCurrentSaveFile?.();
-      const project = currentSaveFile ? tryParseInkProject(currentSaveFile.content) : null;
-      return `${project?.name ?? currentDocument.title} (copy)`;
-    }
-    return fileAction.fileName ?? currentDocument.filename;
-  }, [
-    currentDocument.filename,
-    currentDocument.title,
-    fileAction,
-    getCurrentSaveFile,
-  ]);
-
-  const renameCurrentDocument = useCallback(async (name: string) => {
-    if (renameActiveDocument) {
-      return renameActiveDocument(name);
-    }
-
-    const requestedFilename = getInkStorageFilenameFromInput(name, ".ink");
-    const sourceName = currentDocument.filename;
-    const nextFilename = FileOperations.getAvailableFileName(requestedFilename, sourceName);
-    const currentSource = getCurrentSource();
-    const storedSettings = getStoredSettings(currentDocument);
-    if (nextFilename !== sourceName && FileOperations.fileExists(sourceName)) {
-      // The open buffer may be newer than the stored copy, so the rename
-      // carries the live content across instead of the stored one.
-      const renamed = await FileOperations.renameFile(sourceName, nextFilename, {
-        content: currentSource,
-        settings: storedSettings,
-      });
-      if (!renamed) {
-        throw new Error(`Could not remove "${sourceName}" from project storage. The rename was rolled back.`);
-      }
-    } else {
-      await FileOperations.saveFile(nextFilename, currentSource, storedSettings);
-    }
-    cancelPendingRecoveryDraft();
-    FileOperations.clearRecoveryDraft(sourceName);
-    applyLoadedDocument(nextFilename, currentSource, Date.now(), storedSettings);
-    return { nextFilename, sourceName };
-  }, [
-    applyLoadedDocument,
-    cancelPendingRecoveryDraft,
-    currentDocument,
-    getCurrentSource,
-    renameActiveDocument,
-  ]);
-
-  const handleRenameCurrentDocument = useCallback(async (name: string) => {
+  const handleConfirmDuplicateProject = useCallback(async (name: string) => {
+    const projectName = name.trim();
+    if (!projectName) return;
+    const requestedFilename = getFilename(projectName.replace(/\.(?:inkpad|ink)$/i, ""), duplicateProjectExtension);
     try {
-      await renameCurrentDocument(name);
+      const nextFilename = FileOperations.getAvailableFileName(requestedFilename);
+      const copy = retargetProjectForCopy(getLiveProject(), projectName, nextFilename);
+      const { content } = projectSaveSnapshot(copy, settings);
+      await FileOperations.saveFile(nextFilename, content, settings);
+      openProject(copy, settings, nextFilename);
+      trackProjectSavedLocal({ storage: "local_storage", storyText: content });
+      toast.success("Project duplicated", { description: "Saved in this browser." });
+      setIsDuplicateProjectOpen(false);
     } catch (error) {
-      toast.error("Rename failed", { description: error instanceof Error ? error.message : "Unknown error" });
-      throw error;
-    }
-  }, [
-    renameCurrentDocument,
-  ]);
-
-  const handleConfirmFileAction = useCallback(async (name: string) => {
-    if (!fileAction) return;
-    const extension = getFileActionExtension();
-    const requestedFilename = getInkStorageFilenameFromInput(name, extension);
-    const sourceName = fileAction.fileName ?? currentDocument.filename;
-    try {
-      if (fileAction.mode === "duplicate-project") {
-        const projectName = name.trim();
-        if (!projectName) return;
-        const currentSaveFile = getCurrentSaveFile?.();
-        const nextFilename = FileOperations.getAvailableFileName(requestedFilename);
-        const source = currentSaveFile?.content ?? getCurrentSource();
-        const project = tryParseInkProject(source);
-        const copy = project
-          ? retargetProjectForCopy(project, projectName, nextFilename)
-          : createSingleFileProject({ name: projectName, fileName: nextFilename, content: source, explicit: true });
-        const currentSource = JSON.stringify(copy, null, 2);
-        const storedSettings = getStoredSettings(currentDocument);
-        await FileOperations.saveFile(nextFilename, currentSource, storedSettings);
-        cancelPendingRecoveryDraft();
-        FileOperations.clearRecoveryDraft(nextFilename);
-        const savedFile = FileOperations.loadFile(nextFilename);
-        if (savedFile) {
-          applyLoadedFile(savedFile);
-        } else {
-          applyLoadedDocument(nextFilename, currentSource, Date.now(), storedSettings);
-        }
-        trackProjectSavedLocal({ storage: "local_storage", storyText: currentSource });
-        toast.success("Project duplicated", { description: "Saved in this browser." });
-      } else if (sourceName === currentDocument.filename) {
-        await renameCurrentDocument(requestedFilename);
-      } else {
-        const nextFilename = FileOperations.getAvailableFileName(requestedFilename, sourceName);
-        const renamed = await FileOperations.renameFile(sourceName, nextFilename, { migrateSnapshots: true });
-        if (!renamed) throw new Error(`${sourceName} could not be renamed.`);
-        setRecentFiles(FileOperations.getAllFiles());
-      }
-      setFileAction(null);
-    } catch (error) {
-      toast.error(fileAction.mode === "duplicate-project" ? "Could not duplicate project" : "Rename failed", {
+      toast.error("Could not duplicate project", {
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  }, [
-    applyLoadedDocument,
-    applyLoadedFile,
-    cancelPendingRecoveryDraft,
-    currentDocument,
-    fileAction,
-    getCurrentSaveFile,
-    getCurrentSource,
-    getFileActionExtension,
-    renameCurrentDocument,
-    setRecentFiles,
-  ]);
+  }, [duplicateProjectExtension, getLiveProject, openProject, settings]);
 
   const handleDuplicateLocalFile = useCallback(async (fileName: string) => {
     try {
       const duplicate = await FileOperations.duplicateFile(fileName);
       if (!duplicate) throw new Error(`${fileName} could not be duplicated.`);
-      setRecentFiles(FileOperations.getAllFiles());
     } catch (error) {
       toast.error("Duplicate failed", { description: error instanceof Error ? error.message : "Unknown error" });
     }
-  }, [setRecentFiles]);
+  }, []);
 
   const handleDeleteLocalFiles = useCallback((fileNames: string[]) => {
     const uniqueFileNames = Array.from(new Set(fileNames));
-    if (uniqueFileNames.length === 0) return;
-
-    const missingFiles: string[] = [];
-    const deletedCurrentFile = uniqueFileNames.includes(currentSaveFileName);
-
-    for (const fileName of uniqueFileNames) {
-      if (!FileOperations.deleteFile(fileName)) {
-        missingFiles.push(fileName);
-      }
-    }
-
-    const nextFiles = FileOperations.getAllFiles();
-    setRecentFiles(nextFiles);
+    const missingFiles = uniqueFileNames.filter((fileName) => !FileOperations.deleteFile(fileName));
     setDeleteTarget(null);
 
     if (missingFiles.length > 0) {
@@ -559,49 +207,39 @@ export function useEditorDocumentActions({
       });
     }
 
-    if (deletedCurrentFile) {
-      const nextFile = nextFiles[0];
+    if (uniqueFileNames.includes(storageKey)) {
+      const nextFile = FileOperations.getAllFiles()[0];
       if (nextFile) {
-        applyLoadedFile(nextFile);
+        openStoredProject(nextFile);
       } else {
-        createNewDocument();
+        createNewProject();
       }
     }
-  }, [
-    applyLoadedFile,
-    createNewDocument,
-    currentSaveFileName,
-    setRecentFiles,
-  ]);
+  }, [createNewProject, openStoredProject, storageKey]);
 
   const handleConfirmDeleteLocalFile = useCallback(() => {
-    if (!deleteTarget) return;
-    handleDeleteLocalFiles([deleteTarget]);
+    if (deleteTarget) handleDeleteLocalFiles([deleteTarget]);
   }, [deleteTarget, handleDeleteLocalFiles]);
 
   return {
     pendingAction,
     setPendingAction,
     isSavingBeforeAction,
-    fileAction,
-    setFileAction,
+    isDuplicateProjectOpen,
+    setIsDuplicateProjectOpen,
     isLocalSavesOpen,
     setIsLocalSavesOpen,
     deleteTarget,
     setDeleteTarget,
-    saveCurrentDocument,
     handleNew,
     handleOpenFromDisk,
     handleOpenRecent,
     handleOpenManagedFile,
     handleSaveAndContinue,
     handleDiscardAndContinue,
-    openFileActionDialog,
     handleDuplicateProject,
-    getFileActionInitialName,
-    getFileActionExtension,
-    handleConfirmFileAction,
-    handleRenameCurrentDocument,
+    duplicateProjectExtension,
+    handleConfirmDuplicateProject,
     handleDuplicateLocalFile,
     handleDeleteLocalFiles,
     handleConfirmDeleteLocalFile,

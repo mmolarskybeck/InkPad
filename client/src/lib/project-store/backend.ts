@@ -19,6 +19,7 @@ export interface StoredInkDocument {
 
 export interface RecoveryDraft {
   name: string;
+  previousStorageKey?: string;
   content: string;
   settings?: StoredStorySettings;
   lastModified: number;

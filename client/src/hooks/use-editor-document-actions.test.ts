@@ -1,10 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEditorDocumentActions } from "./use-editor-document-actions";
-import { FileOperations } from "@/lib/file-operations";
+import { FileOperations, type StoredStorySettings } from "@/lib/file-operations";
 import { createSingleFileProject, parseInkProject } from "@/lib/ink-project";
-import type { AutosaveStatus } from "@/hooks/use-autosave";
-import type { InkDocument } from "@/types/ink-document";
+import type { InkProject } from "@/types/ink-project";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -34,23 +33,30 @@ class MemoryStorage implements Storage {
   }
 }
 
-const autosave = {
-  saveState: "saved",
-  lastSavedAt: null,
-  isLeader: true,
-  saveNow: vi.fn(),
-  markSaved: vi.fn(),
-} satisfies AutosaveStatus;
-
-const currentDocument = {
+const currentProject = createSingleFileProject({
   id: "document-1",
-  filename: "story.ink",
-  title: "Story",
-  source: "Story text",
-  author: "",
-  previewMode: "transcript",
-  updatedAt: 1,
-} satisfies InkDocument;
+  name: "Story",
+  fileName: "story.ink",
+  content: "Story text",
+});
+
+function createOptions(
+  project: InkProject = currentProject,
+  settings: StoredStorySettings = {},
+  storageKey = "story.ink",
+) {
+  return {
+    project,
+    settings,
+    storageKey,
+    getLiveProject: vi.fn(() => project),
+    openProject: vi.fn(),
+    saveCurrentDocument: vi.fn().mockResolvedValue(true),
+    hasUnsavedChanges: vi.fn(() => false),
+    recoveredAt: null,
+    discardRecoveryDraft: vi.fn(),
+  };
+}
 
 describe("useEditorDocumentActions", () => {
   beforeAll(() => {
@@ -77,115 +83,76 @@ describe("useEditorDocumentActions", () => {
     project.files["chapter2.ink"] = { content: "Chapter two" };
     await FileOperations.saveFile("Novel.inkpad", JSON.stringify(project), { title: "Novel" });
 
-    const setCurrentDocument = vi.fn();
-    const applyLoadedProjectFile = vi.fn(() => true);
-    const { result } = renderHook(() => useEditorDocumentActions({
-      currentDocument,
-      setCurrentDocument,
-      setRecentFiles: vi.fn(),
-      applyLoadedProjectFile,
-      recoveredAt: null,
-      setRecoveredAt: vi.fn(),
-      setIsRecoveryBannerDismissed: vi.fn(),
-      autosave,
-      getCurrentSource: vi.fn(() => currentDocument.source),
-      cancelPendingRecoveryDraft: vi.fn(),
-      resetBufferedSource: vi.fn(),
-      compileLive: vi.fn(),
-      stopStory: vi.fn(),
-    }));
+    const options = createOptions();
+    const { result } = renderHook(() => useEditorDocumentActions(options));
 
     act(() => {
       result.current.handleOpenRecent("Novel.inkpad");
     });
 
-    expect(applyLoadedProjectFile).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Novel.inkpad",
-      content: JSON.stringify(project),
-    }));
-    expect(setCurrentDocument).not.toHaveBeenCalled();
+    expect(options.openProject).toHaveBeenCalledWith(
+      project,
+      expect.objectContaining({ title: "Novel" }),
+      "Novel.inkpad",
+    );
   });
 
-  it("renames multi-file local project saves as .inkpad containers", async () => {
+  it("opens a raw Ink save as a single-file project with its original name and metadata", async () => {
+    const source = "Once upon a time";
+    const settings = { title: "A Story", author: "An Author", previewMode: "transcript" } satisfies StoredStorySettings;
+    await FileOperations.saveFile("original.ink", source, settings);
+    const options = createOptions();
+    const { result } = renderHook(() => useEditorDocumentActions(options));
+
+    act(() => {
+      result.current.handleOpenRecent("original.ink");
+    });
+
+    expect(options.openProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "A Story",
+        entryFile: "original.ink",
+        files: { "original.ink": { content: source } },
+      }),
+      expect.objectContaining(settings),
+      "original.ink",
+    );
+  });
+
+  it("waits for a successful save before opening another project with unsaved changes", async () => {
     const project = createSingleFileProject({
-      id: "project-1",
-      name: "Novel",
-      fileName: "chapter1.ink",
-      content: "Chapter one",
+      id: "project-2",
+      name: "Another Story",
+      fileName: "another.ink",
+      content: "Another story text",
     });
-    project.files["chapter2.ink"] = { content: "Chapter two" };
-    const serializedProject = JSON.stringify(project);
-    await FileOperations.saveFile("Novel.inkpad", serializedProject, { title: "Novel" });
+    await FileOperations.saveFile("another.ink", JSON.stringify(project));
+    const options = createOptions();
+    options.hasUnsavedChanges.mockReturnValue(true);
+    options.saveCurrentDocument.mockResolvedValueOnce(false);
+    const { result } = renderHook(() => useEditorDocumentActions(options));
 
-    const { result } = renderHook(() => useEditorDocumentActions({
-      currentDocument,
-      setCurrentDocument: vi.fn(),
-      setRecentFiles: vi.fn(),
-      recoveredAt: null,
-      setRecoveredAt: vi.fn(),
-      setIsRecoveryBannerDismissed: vi.fn(),
-      autosave,
-      getCurrentSource: vi.fn(() => currentDocument.source),
-      cancelPendingRecoveryDraft: vi.fn(),
-      resetBufferedSource: vi.fn(),
-      compileLive: vi.fn(),
-      stopStory: vi.fn(),
-    }));
+    act(() => result.current.handleOpenRecent("another.ink"));
+
+    expect(options.openProject).not.toHaveBeenCalled();
 
     await act(async () => {
-      result.current.openFileActionDialog("rename", "Novel.inkpad");
+      await result.current.handleSaveAndContinue();
     });
 
-    expect(result.current.getFileActionExtension()).toBe(".inkpad");
+    expect(options.saveCurrentDocument).toHaveBeenCalledTimes(1);
+    expect(options.openProject).not.toHaveBeenCalled();
 
     await act(async () => {
-      await result.current.handleConfirmFileAction("Better Novel");
+      await result.current.handleSaveAndContinue();
     });
 
-    await FileOperations.flush();
-
-    expect(FileOperations.loadFile("Novel.inkpad")).toBeNull();
-    expect(FileOperations.loadFile("Better Novel.ink")).toBeNull();
-    expect(FileOperations.loadFile("Better Novel.inkpad")?.content).toBe(serializedProject);
-  });
-
-  it("rolls back a partial rename so the same name can be retried", async () => {
-    await FileOperations.saveFile("story.ink", currentDocument.source);
-    const deleteSpy = vi.spyOn(FileOperations, "deleteFileDurably").mockResolvedValueOnce(false);
-
-    const { result } = renderHook(() => useEditorDocumentActions({
-      currentDocument,
-      setCurrentDocument: vi.fn(),
-      setRecentFiles: vi.fn(),
-      recoveredAt: null,
-      setRecoveredAt: vi.fn(),
-      setIsRecoveryBannerDismissed: vi.fn(),
-      autosave,
-      getCurrentSource: vi.fn(() => currentDocument.source),
-      cancelPendingRecoveryDraft: vi.fn(),
-      resetBufferedSource: vi.fn(),
-      compileLive: vi.fn(),
-      stopStory: vi.fn(),
-    }));
-
-    act(() => result.current.openFileActionDialog("rename", "story.ink"));
-    await act(async () => {
-      await result.current.handleConfirmFileAction("Renamed");
-    });
-
-    expect(FileOperations.loadFile("story.ink")?.content).toBe(currentDocument.source);
-    expect(FileOperations.loadFile("Renamed.ink")).toBeNull();
-    expect(FileOperations.getActiveFileName()).toBe("story.ink");
-
-    await act(async () => {
-      await result.current.handleConfirmFileAction("Renamed");
-    });
-
-    expect(FileOperations.loadFile("story.ink")).toBeNull();
-    expect(FileOperations.loadFile("Renamed.ink")?.content).toBe(currentDocument.source);
-    expect(FileOperations.loadFile("Renamed-2.ink")).toBeNull();
-    expect(FileOperations.getActiveFileName()).toBe("Renamed.ink");
-    deleteSpy.mockRestore();
+    expect(options.saveCurrentDocument).toHaveBeenCalledTimes(2);
+    expect(options.openProject).toHaveBeenCalledExactlyOnceWith(
+      project,
+      expect.objectContaining({ title: "Another Story" }),
+      "another.ink",
+    );
   });
 
   it.each([".ink", ".inkpad"] as const)("duplicates a project using %s browser storage", async (extension) => {
@@ -201,40 +168,19 @@ describe("useEditorDocumentActions", () => {
     }
     const sourceFilename = hasMultipleFiles ? "Novel.inkpad" : "chapter1.ink";
     const serializedProject = JSON.stringify(project);
-    await FileOperations.saveFile(sourceFilename, serializedProject, { title: "Story" });
+    const settings = { title: "Story" };
+    await FileOperations.saveFile(sourceFilename, serializedProject, settings);
     await FileOperations.saveFile(`Novel-Copy${extension}`, "An existing project");
-    const setCurrentDocument = vi.fn();
-    const applyLoadedProjectFile = vi.fn(() => true);
-    const { result } = renderHook(() => useEditorDocumentActions({
-      currentDocument,
-      setCurrentDocument,
-      setRecentFiles: vi.fn(),
-      applyLoadedProjectFile,
-      currentSaveFileName: sourceFilename,
-      getCurrentSaveFile: vi.fn(() => ({
-        filename: sourceFilename,
-        content: serializedProject,
-      })),
-      recoveredAt: null,
-      setRecoveredAt: vi.fn(),
-      setIsRecoveryBannerDismissed: vi.fn(),
-      autosave,
-      getCurrentSource: vi.fn(() => currentDocument.source),
-      cancelPendingRecoveryDraft: vi.fn(),
-      resetBufferedSource: vi.fn(),
-      compileLive: vi.fn(),
-      stopStory: vi.fn(),
-    }));
+    const options = createOptions(project, settings, sourceFilename);
+    const { result } = renderHook(() => useEditorDocumentActions(options));
+
+    act(() => result.current.handleDuplicateProject());
+
+    expect(result.current.isDuplicateProjectOpen).toBe(true);
+    expect(result.current.duplicateProjectExtension).toBe(extension);
 
     await act(async () => {
-      result.current.openFileActionDialog("duplicate-project");
-    });
-
-    expect(result.current.getFileActionExtension()).toBe(extension);
-    expect(result.current.getFileActionInitialName()).toBe("Novel (copy)");
-
-    await act(async () => {
-      await result.current.handleConfirmFileAction("  Novel/Copy  ");
+      await result.current.handleConfirmDuplicateProject("  Novel/Copy  ");
     });
 
     const copiedFilename = `Novel-Copy-2${extension}`;
@@ -256,9 +202,6 @@ describe("useEditorDocumentActions", () => {
     }
     expect(FileOperations.loadFile(sourceFilename)?.content).toBe(serializedProject);
     expect(FileOperations.loadFile(`Novel-Copy${extension}`)?.content).toBe("An existing project");
-    expect(applyLoadedProjectFile).toHaveBeenCalledWith(expect.objectContaining({
-      name: copiedFilename,
-    }));
-    expect(setCurrentDocument).not.toHaveBeenCalled();
+    expect(options.openProject).toHaveBeenCalledExactlyOnceWith(copiedProject, savedCopy?.settings, copiedFilename);
   });
 });

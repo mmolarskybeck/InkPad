@@ -39,7 +39,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useInkStory } from "@/hooks/use-ink-story";
-import { useAutosave } from "@/hooks/use-autosave";
+import { sameSaveSnapshot, useAutosave, type SaveSnapshot } from "@/hooks/use-autosave";
 import { describeSaveError, shouldOpenFirstEditSaveDetails } from "@/lib/save-feedback";
 import { useEditorSourceBuffer } from "@/hooks/use-editor-source-buffer";
 import { useEditorDocumentActions } from "@/hooks/use-editor-document-actions";
@@ -56,18 +56,14 @@ import type {
   CustomSnippetInput,
 } from "@/features/snippets/custom-snippets";
 import { SAMPLE_STORY } from "@/data/sample-story";
-import { FileOperations } from "@/lib/file-operations";
+import { FileOperations, type RecoveryDraft, type StoredInkDocument, type StoredStorySettings } from "@/lib/file-operations";
+import { projectSaveSnapshot, readEditorProject } from "@/lib/editor-project";
 import { getDisplayTitleFromFilename, getFilename, replaceFilenameExtension } from "@/lib/filename-utils";
-import { createInkDocumentId } from "@/lib/ink-document-id";
 import { cn } from "@/lib/utils";
 import { useStoryExport } from "@/features/export/useStoryExport";
 import { AlertTriangle, ChevronDown, ChevronUp, Copy, File, FilePlus2, FileText, Lock, Trash2, X } from "lucide-react";
 import type { InkCompilerError } from "@/lib/ink-compiler";
-import type { InkDocument } from "@/types/ink-document";
 import type { InkProject } from "@/types/ink-project";
-import type { StoredInkDocument } from "@/lib/file-operations";
-import type { InkCompileInput } from "@/types/worker-messages";
-import type { PreviewMode } from "@/types/story-runtime";
 import {
   resolveMetadata,
 } from "@/lib/tag-interpreter";
@@ -222,22 +218,11 @@ function getSingleTextChange(current: string, next: string) {
 }
 
 interface StartupState {
-  document: InkDocument;
   project: InkProject;
-  activeFileId: string;
-  /** The localStorage key the loaded save lives under (used to clean up on renames). */
-  storageKey: string;
+  settings: StoredStorySettings;
+  storageKey: string | null;
   recoveredAt: number | null;
-}
-
-function createProjectFromDocument(document: InkDocument): InkProject {
-  return createSingleFileProject({
-    id: document.id,
-    name: document.title ?? getDisplayTitleFromFilename(document.filename),
-    fileName: document.filename,
-    content: document.source,
-    explicit: document.namingExplicit ?? true,
-  });
+  initialSavedSnapshot?: SaveSnapshot;
 }
 
 function getProjectFileSource(project: InkProject, fileId: string): string {
@@ -245,6 +230,7 @@ function getProjectFileSource(project: InkProject, fileId: string): string {
 }
 
 function withProjectFileSource(project: InkProject, fileId: string, source: string): InkProject {
+  if (project.files[fileId]?.content === source) return project;
   return {
     ...project,
     files: {
@@ -254,8 +240,9 @@ function withProjectFileSource(project: InkProject, fileId: string, source: stri
   };
 }
 
-function getProjectCompileInput(project: InkProject): InkCompileInput {
-  return projectToCompileInput(project);
+async function createProjectBundleBlob(project: InkProject, settings: StoredStorySettings) {
+  const { createInkPadBundleBlob } = await import("@/lib/inkpad-bundle");
+  return createInkPadBundleBlob(project, settings);
 }
 
 function getProjectExportName(project: InkProject): string {
@@ -354,82 +341,36 @@ function CodeEditorPane(props: CodeMirrorEditorProps & {
 
 function getStartupState(): StartupState {
   try {
-    const startupFile = FileOperations.loadStartupFile();
-    if (startupFile) {
-      const isRecoveryDraft = !('lastSavedAt' in startupFile);
-      const storedProject = tryParseInkProject(startupFile.content);
-      if (storedProject) {
-        const activeFileId = storedProject.entryFile;
-        const activeSource = getProjectFileSource(storedProject, activeFileId);
-        return {
-          document: {
-            id: storedProject.id,
-            filename: activeFileId,
-            title: startupFile.settings?.title ?? storedProject.name,
-            source: activeSource,
-            author: startupFile.settings?.author,
-            htmlExport: startupFile.settings?.htmlExport,
-            storyTypeface: startupFile.settings?.storyTypeface ?? startupFile.settings?.htmlExport?.font,
-            previewMode: startupFile.settings?.previewMode ?? "transcript",
-            updatedAt: startupFile.lastModified,
-            lastSavedAt: isRecoveryDraft ? undefined : startupFile.lastSavedAt,
-          },
-          project: storedProject,
-          activeFileId,
-          storageKey: startupFile.name,
-          recoveredAt: isRecoveryDraft ? startupFile.lastModified : null,
-        };
-      }
-
-      const document = {
-        id: createInkDocumentId(),
-        filename: startupFile.name,
-        title: startupFile.settings?.title ?? getDisplayTitleFromFilename(startupFile.name),
-        source: startupFile.content,
-        author: startupFile.settings?.author,
-        htmlExport: startupFile.settings?.htmlExport,
-        storyTypeface: startupFile.settings?.storyTypeface ?? startupFile.settings?.htmlExport?.font,
-        previewMode: startupFile.settings?.previewMode ?? "transcript",
-        updatedAt: startupFile.lastModified,
-        lastSavedAt: isRecoveryDraft ? undefined : startupFile.lastSavedAt,
-      } satisfies InkDocument;
-
+    const file = FileOperations.loadStartupFile();
+    if (file) {
+      const { project, settings } = readEditorProject(file);
+      const recovered = !("lastSavedAt" in file);
+      const snapshot = projectSaveSnapshot(project, settings);
       return {
-        document,
-        project: createProjectFromDocument(document),
-        activeFileId: document.filename,
-        storageKey: startupFile.name,
-        recoveredAt: isRecoveryDraft ? startupFile.lastModified : null,
+        project,
+        settings,
+        storageKey: recovered ? (file as RecoveryDraft).previousStorageKey
+          ?? (FileOperations.fileExists(file.name) ? file.name : null) : file.name,
+        recoveredAt: recovered ? file.lastModified : null,
+        initialSavedSnapshot: !recovered && file.content === snapshot.content && file.name === snapshot.fileName
+          ? snapshot
+          : undefined,
       };
     }
   } catch {
-    // localStorage unavailable (private browsing, security settings, etc.)
+    // Browser storage is optional.
   }
 
-  const document: InkDocument = {
-    id: createInkDocumentId(),
-    filename: "story.ink",
-    title: "Story",
-    source: SAMPLE_STORY,
-    namingExplicit: false,
-    author: "",
-    previewMode: "transcript",
-  };
-
   return {
-    document,
-    project: createProjectFromDocument(document),
-    activeFileId: document.filename,
-    storageKey: document.filename,
+    project: createSingleFileProject({ fileName: "story.ink", name: "Story", content: SAMPLE_STORY }),
+    settings: { title: "Story", author: "", previewMode: "transcript" },
+    storageKey: null,
     recoveredAt: null,
   };
 }
 
 export default function Editor() {
-  const startupStateRef = useRef<StartupState | null>(null);
-  if (!startupStateRef.current) {
-    startupStateRef.current = getStartupState();
-  }
+  const [startup] = useState(getStartupState);
 
   const [isFirstVisit] = useState(() => {
     try {
@@ -453,11 +394,10 @@ export default function Editor() {
   const [storageDetailsRequest, setStorageDetailsRequest] = useState({ signal: 0, userInitiated: false });
   const [saveErrorDetails, setSaveErrorDetails] = useState<{ filename: string; projectId: string; message: string } | null>(null);
   const meaningfulEditProjectIdRef = useRef<string | null>(null);
-  const latestSaveSnapshotRef = useRef<{ filename: string; content: string; projectId: string } | null>(null);
-
-  const [currentDocument, setCurrentDocument] = useState<InkDocument>(startupStateRef.current.document);
-  const [currentProject, setCurrentProject] = useState<InkProject>(startupStateRef.current.project);
-  const [activeFileId, setActiveFileId] = useState(startupStateRef.current.activeFileId);
+  const [projectSettings, setProjectSettings] = useState(startup.settings);
+  const [currentProject, setCurrentProject] = useState(startup.project);
+  const [activeFileId, setActiveFileId] = useState(startup.project.entryFile);
+  const activeSource = getProjectFileSource(currentProject, activeFileId);
   // Identity of the open editor buffer. Bumped when the user switches files or
   // loads another save (resets undo history/diagnostics), but NOT when the open
   // file is merely renamed — a rename keeps the same buffer.
@@ -467,9 +407,9 @@ export default function Editor() {
   // The localStorage key the current project was last saved under. When naming
   // changes move the storage name, the save path renames instead of leaving a
   // ghost entry behind.
-  const lastStorageKeyRef = useRef(startupStateRef.current.storageKey);
+  const activeStorageRef = useRef({ projectId: startup.project.id, fileName: startup.storageKey });
   const [isProjectFilesCollapsed, setIsProjectFilesCollapsed] = useState(() => (
-    Object.keys(startupStateRef.current?.project.files ?? {}).length <= 1
+    Object.keys(startup.project.files).length <= 1
   ));
   const [projectFilesPaneWidth, setProjectFilesPaneWidth] = useState(PROJECT_FILES_DEFAULT_WIDTH);
   // Set by the workspace when the editor pane is too narrow to give the Files
@@ -480,7 +420,7 @@ export default function Editor() {
   const [isFilesDrawerOpen, setIsFilesDrawerOpen] = useState(false);
   // Set while the automatic switch into focused code mode is in effect.
   const [autoFocusedCodePanel, setAutoFocusedCodePanel] = useState(false);
-  const title = currentDocument.title ?? getDisplayTitleFromFilename(currentDocument.filename);
+  const title = projectSettings.title ?? getDisplayTitleFromFilename(currentProject.entryFile);
   const [recentFiles, setRecentFiles] = useState<StoredInkDocument[]>(() => {
     try { return FileOperations.getAllFiles(); } catch { return []; }
   });
@@ -490,7 +430,7 @@ export default function Editor() {
   useEffect(() => FileOperations.subscribe(() => {
     try { setRecentFiles(FileOperations.getAllFiles()); } catch { /* storage unavailable */ }
   }), []);
-  const [recoveredAt, setRecoveredAt] = useState<number | null>(startupStateRef.current.recoveredAt);
+  const [recoveredAt, setRecoveredAt] = useState<number | null>(startup.recoveredAt);
   const [isRecoveryBannerDismissed, setIsRecoveryBannerDismissed] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>(() => (
     isPhoneViewport() ? "preview" : "code"
@@ -528,26 +468,8 @@ export default function Editor() {
 
   const editorRef = useRef<CodeMirrorEditorHandle>(null);
   const desktopBottomPanelRef = useRef<DesktopBottomPanelHandle>(null);
-  const previousProjectIdRef = useRef(currentProject.id);
   const isMobile = useIsMobile();
   const mobileKeyboardViewport = useMobileKeyboardViewport(isMobile);
-
-  useEffect(() => {
-    if (
-      currentProject.id === currentDocument.id
-      && Object.prototype.hasOwnProperty.call(currentProject.files, currentDocument.filename)
-    ) {
-      return;
-    }
-
-    const nextProject = createProjectFromDocument(currentDocument);
-    setCurrentProject(nextProject);
-    setActiveFileId(nextProject.entryFile);
-    setEditorBufferKey((key) => key + 1);
-    // A rebuilt project means another save was opened (or created); its
-    // storage key is the document's own filename until the next save.
-    lastStorageKeyRef.current = currentDocument.filename;
-  }, [currentDocument, currentProject]);
 
   // The drawer always starts closed on entering (or leaving) narrow files mode.
   useEffect(() => {
@@ -619,276 +541,162 @@ export default function Editor() {
   }, [isPreviewVisible, setPreviewVisible]);
 
 
-  const commitBufferedSource = useCallback((latestSource: string) => {
-    setCurrentProject((project) => withProjectFileSource(project, activeFileId, latestSource));
-    setCurrentDocument((document) => {
-      if (document.source === latestSource) {
-        return document;
-      }
-
-      return {
-        ...document,
-        filename: activeFileId,
-        source: latestSource,
-        updatedAt: Date.now(),
-      };
-    });
-  }, [activeFileId]);
-
   const {
-    scheduleSourceState,
-    resetBufferedSource,
     cancelPendingRecoveryDraft,
-    scheduleRecoveryDraft,
     getCurrentSource,
-  } = useEditorSourceBuffer({
-    editorRef,
-    fileName: currentDocument.filename,
-    source: currentDocument.source,
-    onSourceCommit: commitBufferedSource,
-  });
+    scheduleRecoveryDraft,
+  } = useEditorSourceBuffer(editorRef, activeSource);
 
-  const projectFileCount = Object.keys(currentProject.files).length;
-  const hasMultipleProjectFiles = projectFileCount > 1;
-  const currentProjectForSave = useMemo(
-    () => withProjectFileSource(currentProject, activeFileId, currentDocument.source),
-    [activeFileId, currentDocument.source, currentProject],
-  );
-  // Every local save stores the full InkProject model as JSON — a one-file
-  // story is just a one-file project. The storage key is the entry file for
-  // one-file projects and the project export name for multi-file ones.
-  const localSaveFileName = getProjectStorageName(currentProjectForSave);
-  const localSaveContent = useMemo(
-    () => JSON.stringify(currentProjectForSave, null, 2),
-    [currentProjectForSave],
-  );
-  const initialSavedSnapshotRef = useRef<{ fileName: string; content: string; lastSavedAt?: number } | null | undefined>(undefined);
-  if (initialSavedSnapshotRef.current === undefined) {
-    let initialSavedSnapshot: { fileName: string; content: string; lastSavedAt?: number } | null = null;
-    if (storageAvailable && startupStateRef.current?.recoveredAt === null) {
-      try {
-        const stored = FileOperations.loadFile(localSaveFileName);
-        if (stored?.content === localSaveContent) {
-          initialSavedSnapshot = {
-            fileName: stored.name,
-            content: stored.content,
-            lastSavedAt: stored.lastSavedAt ?? stored.lastModified,
-          };
-        }
-      } catch {
-        // If the stored snapshot cannot be confirmed, autosave performs its normal initial write.
+  const getLiveProject = useCallback(() => (
+    withProjectFileSource(currentProject, activeFileId, getCurrentSource())
+  ), [activeFileId, currentProject, getCurrentSource]);
+  const getLiveSaveSnapshot = useCallback(() => (
+    projectSaveSnapshot(getLiveProject(), projectSettings)
+  ), [getLiveProject, projectSettings]);
+  const latestProjectRef = useRef({ getLiveProject, getLiveSaveSnapshot, settings: projectSettings });
+  useLayoutEffect(() => {
+    latestProjectRef.current = { getLiveProject, getLiveSaveSnapshot, settings: projectSettings };
+  }, [getLiveProject, getLiveSaveSnapshot, projectSettings]);
+
+  const hasMultipleProjectFiles = Object.keys(currentProject.files).length > 1;
+  const saveSnapshot = useMemo(() => (
+    projectSaveSnapshot(currentProject, projectSettings)
+  ), [currentProject, projectSettings]);
+  const localSaveFileName = saveSnapshot.fileName;
+
+  const persistSaveContent = useCallback(async (snapshot: SaveSnapshot) => {
+    const { fileName, content, projectId, settings } = snapshot;
+    const activeStorage = activeStorageRef.current;
+    const previousKey = activeStorage.projectId === projectId ? activeStorage.fileName : null;
+    const draftAtStart = FileOperations.loadRecoveryDraft();
+    try {
+      const destination = fileName === previousKey ? null : FileOperations.loadFile(fileName);
+      if (destination && tryParseInkProject(destination.content)?.id !== projectId) {
+        throw new Error(`A different saved project already uses "${fileName}".`);
       }
-    }
-    initialSavedSnapshotRef.current = initialSavedSnapshot;
-  }
-  latestSaveSnapshotRef.current = { filename: localSaveFileName, content: localSaveContent, projectId: currentProjectForSave.id };
-  const getCurrentSaveFileForAction = useCallback(() => {
-    const activeSource = getCurrentSource();
-    const projectForAction = withProjectFileSource(currentProject, activeFileId, activeSource);
-    return {
-      filename: getProjectStorageName(projectForAction),
-      content: JSON.stringify(projectForAction, null, 2),
-    };
-  }, [activeFileId, currentProject, getCurrentSource]);
-
-  useEffect(() => {
-    if (previousProjectIdRef.current === currentProject.id) {
-      return;
-    }
-
-    previousProjectIdRef.current = currentProject.id;
-    setIsProjectFilesCollapsed(projectFileCount <= 1);
-  }, [currentProject.id, projectFileCount]);
-
-  // Rename-aware save core: when the computed storage key has moved (a title
-  // tag auto-followed into a new file name, or the project was renamed), the
-  // save is a storage-key rename — write the new key, retire the old one —
-  // so Local Saves never accumulates ghost entries.
-  const persistSaveContent = useCallback(async (
-    filename: string,
-    content: string,
-    settings: {
-      title?: string;
-      author?: string;
-      htmlExport?: InkDocument["htmlExport"];
-      storyTypeface?: InkDocument["storyTypeface"];
-      previewMode?: PreviewMode;
-    },
-  ) => {
-    const previousKey = lastStorageKeyRef.current;
-    let savedProjectId = latestSaveSnapshotRef.current?.projectId ?? "";
-    try {
-      const parsedProject = JSON.parse(content) as { id?: unknown };
-      if (typeof parsedProject.id === "string") savedProjectId = parsedProject.id;
-    } catch {
-      // Non-project serialized content falls back to the current project identity.
-    }
-    try {
-      await FileOperations.saveFile(filename, content, settings);
+      await FileOperations.saveFile(fileName, content, settings);
     } catch (error) {
-      setSaveErrorDetails({ filename, projectId: savedProjectId, message: describeSaveError(error) });
+      setSaveErrorDetails({ filename: fileName, projectId, message: describeSaveError(error) });
       throw error;
     }
-    setSaveErrorDetails((current) => current?.filename === filename && current.projectId === savedProjectId ? null : current);
-    const latestSaveSnapshot = latestSaveSnapshotRef.current;
+    setSaveErrorDetails((current) => current?.filename === fileName && current.projectId === projectId ? null : current);
+
+    if (previousKey && previousKey !== fileName && FileOperations.fileExists(previousKey)) {
+      if (await FileOperations.deleteFileDurably(previousKey, { clearDraft: false })) {
+        activeStorage.fileName = fileName;
+      } else {
+        console.warn(`Could not retire previous storage key "${previousKey}"; will retry on next save.`);
+      }
+    } else {
+      activeStorage.fileName = fileName;
+    }
+
+    if (activeStorageRef.current !== activeStorage || activeStorage.projectId !== projectId) return;
+    const latest = latestProjectRef.current.getLiveSaveSnapshot();
+    if (!sameSaveSnapshot(snapshot, latest)) return;
+
+    cancelPendingRecoveryDraft();
+    const draft = FileOperations.loadRecoveryDraft();
+    if (draft && (draft.name === fileName || draft.name === previousKey) && (
+      sameSaveSnapshot(snapshot, { fileName: draft.name, projectId, content: draft.content, settings: draft.settings })
+      || JSON.stringify(draft) === JSON.stringify(draftAtStart)
+    )) {
+      FileOperations.clearRecoveryDraft(draft.name);
+    }
+    setRecoveredAt(null);
+    setIsRecoveryBannerDismissed(false);
+
     try {
       const storagePromptKey = "inkpad/first-edit-saved-details-seen";
-      const alreadySeen = Boolean(window.localStorage.getItem(storagePromptKey));
-      if (latestSaveSnapshot && shouldOpenFirstEditSaveDetails({
+      if (shouldOpenFirstEditSaveDetails({
         editedProjectId: meaningfulEditProjectIdRef.current,
-        latestProjectId: latestSaveSnapshot.projectId,
-        latestFileName: latestSaveSnapshot.filename,
-        latestContent: latestSaveSnapshot.content,
-        savedFileName: filename,
+        latestProjectId: latest.projectId,
+        latestFileName: latest.fileName,
+        latestContent: latest.content,
+        savedFileName: fileName,
         savedContent: content,
-        alreadySeen,
+        alreadySeen: Boolean(window.localStorage.getItem(storagePromptKey)),
       })) {
         window.localStorage.setItem(storagePromptKey, "1");
         setStorageDetailsRequest(({ signal }) => ({ signal: signal + 1, userInitiated: false }));
       }
     } catch {
-      // Storage prompts are optional when browser storage is unavailable.
+      // Storage prompts are optional.
     }
-    let retiredPreviousKey = true;
-    if (previousKey && previousKey !== filename && FileOperations.fileExists(previousKey)) {
-      retiredPreviousKey = await FileOperations.deleteFileDurably(previousKey);
-      if (retiredPreviousKey) {
-        FileOperations.clearRecoveryDraft(previousKey);
-      } else {
-        console.warn(`Could not retire previous storage key "${previousKey}"; will retry on next save.`);
-      }
-    }
-    // Keep pointing at the old key when retirement failed so the next save retries it.
-    if (retiredPreviousKey) {
-      lastStorageKeyRef.current = filename;
-    }
-    cancelPendingRecoveryDraft();
-    FileOperations.clearRecoveryDraft(currentDocument.filename);
-    if (filename !== currentDocument.filename) {
-      FileOperations.clearRecoveryDraft(filename);
-    }
-    setRecoveredAt(null);
-    setIsRecoveryBannerDismissed(false);
-    setRecentFiles(FileOperations.getAllFiles());
-  }, [cancelPendingRecoveryDraft, currentDocument.filename, setRecentFiles]);
+  }, [cancelPendingRecoveryDraft]);
 
-  // Autosave system
-  const autosave = useAutosave({
-    fileName: localSaveFileName,
-    content: localSaveContent,
+  const { saveState, saveNow, isSnapshotSaved, activateSnapshot } = useAutosave({
+    snapshot: saveSnapshot,
     enabled: storageAvailable,
-    initialSavedSnapshot: initialSavedSnapshotRef.current ?? undefined,
-    onSave: async (filename, source) => {
-      await persistSaveContent(filename, source, {
-        title: currentDocument.title,
-        author: currentDocument.author,
-        htmlExport: currentDocument.htmlExport,
-        storyTypeface: currentDocument.storyTypeface,
-        previewMode: currentDocument.previewMode,
-      });
-    }
+    initialSavedSnapshot: startup.initialSavedSnapshot,
+    onSave: persistSaveContent,
   });
+  const hasUnsavedChanges = useCallback(() => (
+    storageAvailable && !isSnapshotSaved(getLiveSaveSnapshot())
+  ), [getLiveSaveSnapshot, isSnapshotSaved, storageAvailable]);
 
-  const applyLoadedProjectFile = useCallback((file: StoredInkDocument) => {
-    const loadedProject = tryParseInkProject(file.content);
-    if (!loadedProject) {
-      return false;
-    }
-
-    const nextActiveFileId = loadedProject.entryFile;
-    const nextActiveSource = getProjectFileSource(loadedProject, nextActiveFileId);
-
+  const openProject = useCallback((
+    project: InkProject,
+    settings: StoredStorySettings,
+    storageKey: string | null,
+  ) => {
     cancelPendingRecoveryDraft();
-    resetBufferedSource(nextActiveSource);
-    FileOperations.setActiveFile(file.name);
-    FileOperations.clearRecoveryDraft(file.name);
-    FileOperations.clearRecoveryDraft(nextActiveFileId);
+    activeStorageRef.current = { projectId: project.id, fileName: storageKey };
+    const snapshot = projectSaveSnapshot(project, settings);
+    activateSnapshot(snapshot, storageKey === snapshot.fileName && FileOperations.hasPersistedContent(storageKey, snapshot.content));
+    if (storageKey) FileOperations.setActiveFile(storageKey);
     setRecoveredAt(null);
     setIsRecoveryBannerDismissed(false);
-    setCurrentProject(loadedProject);
-    setActiveFileId(nextActiveFileId);
+    setCurrentProject(project);
+    setProjectSettings(settings);
+    setActiveFileId(project.entryFile);
     setEditorBufferKey((key) => key + 1);
-    lastStorageKeyRef.current = file.name;
-    setCurrentDocument({
-      id: loadedProject.id,
-      filename: nextActiveFileId,
-      title: file.settings?.title ?? loadedProject.name,
-      source: nextActiveSource,
-      author: file.settings?.author ?? "",
-      htmlExport: file.settings?.htmlExport,
-      storyTypeface: file.settings?.storyTypeface ?? file.settings?.htmlExport?.font,
-      previewMode: file.settings?.previewMode ?? "transcript",
-      updatedAt: Date.now(),
-      lastSavedAt: file.lastSavedAt ?? file.lastModified,
-    });
-    setIsProjectFilesCollapsed(Object.keys(loadedProject.files).length <= 1);
-    setRecentFiles(FileOperations.getAllFiles());
+    setIsProjectFilesCollapsed(Object.keys(project.files).length <= 1);
     stopStory();
-    compileLive(getProjectCompileInput(loadedProject));
-    return true;
-  }, [
-    cancelPendingRecoveryDraft,
-    compileLive,
-    resetBufferedSource,
-    setIsRecoveryBannerDismissed,
-    setRecoveredAt,
-    stopStory,
-  ]);
+    compileLive(projectToCompileInput(project));
+  }, [activateSnapshot, cancelPendingRecoveryDraft, compileLive, stopStory]);
 
-  const getLiveProject = useCallback(() => {
-    const activeSource = editorRef.current?.getValue() ?? currentDocument.source;
-    return withProjectFileSource(currentProject, activeFileId, activeSource);
-  }, [activeFileId, currentDocument.source, currentProject]);
-  const getLiveProjectRef = useRef(getLiveProject);
-  useLayoutEffect(() => {
-    getLiveProjectRef.current = getLiveProject;
-  }, [getLiveProject]);
+  const discardRecoveryDraft = useCallback(() => {
+    cancelPendingRecoveryDraft();
+    FileOperations.clearRecoveryDraft(localSaveFileName);
+    const storedName = activeStorageRef.current.fileName;
+    if (storedName && storedName !== localSaveFileName) FileOperations.clearRecoveryDraft(storedName);
+    setRecoveredAt(null);
+    setIsRecoveryBannerDismissed(false);
+  }, [cancelPendingRecoveryDraft, localSaveFileName]);
 
-  // One save path for every project size: serialize the given project and save
-  // it under its computed storage key (rename-aware via persistSaveContent).
-  const persistProject = useCallback(async (project: InkProject, showToast: boolean): Promise<boolean> => {
-    const filename = getProjectStorageName(project);
-    const content = JSON.stringify(project, null, 2);
-    try {
-      await persistSaveContent(filename, content, {
-        title: currentDocument.title,
-        author: currentDocument.author,
-        htmlExport: currentDocument.htmlExport,
-        storyTypeface: currentDocument.storyTypeface,
-        previewMode: currentDocument.previewMode,
-      });
-      setCurrentProject(project);
-      setCurrentDocument((document) => ({
-        ...document,
-        updatedAt: Date.now(),
-        lastSavedAt: Date.now(),
-      }));
-      autosave.markSaved(filename, content);
-      if (showToast) {
-        toast.success(`Saved ${filename}`);
-      }
-      return true;
-    } catch (error) {
+  const persistProject = useCallback((project: InkProject, settings = projectSettings) => {
+    const snapshot = projectSaveSnapshot(project, settings);
+    scheduleRecoveryDraft(() => snapshot, activeStorageRef.current.fileName);
+    return saveNow(snapshot);
+  }, [projectSettings, saveNow, scheduleRecoveryDraft]);
+
+  const saveCurrentDocument = useCallback(async (showToast = false): Promise<boolean> => {
+    if (!storageAvailable) {
       toast.error("Save failed", {
         id: "save-error",
-        description: error instanceof Error ? error.message : "Unknown error",
+        description: "Browser storage is unavailable. Export a backup to keep a copy.",
       });
       return false;
     }
-  }, [
-    autosave,
-    currentDocument.author,
-    currentDocument.htmlExport,
-    currentDocument.previewMode,
-    currentDocument.storyTypeface,
-    currentDocument.title,
-    persistSaveContent,
-  ]);
-
-  const persistProjectNow = useCallback(
-    (showToast = false) => persistProject(getLiveProject(), showToast),
-    [getLiveProject, persistProject],
-  );
+    const activeStorage = activeStorageRef.current;
+    // CodeMirror emits changes on a short delay. Check the actual buffer after
+    // each write so Save and Continue also waits for edits still in that delay.
+    while (activeStorageRef.current === activeStorage) {
+      const snapshot = latestProjectRef.current.getLiveSaveSnapshot();
+      if (!isSnapshotSaved(snapshot)) {
+        scheduleRecoveryDraft(() => snapshot, activeStorage.fileName);
+      }
+      if (!await saveNow(snapshot)) return false;
+      if (activeStorageRef.current !== activeStorage) return false;
+      const latest = latestProjectRef.current.getLiveSaveSnapshot();
+      if (isSnapshotSaved(latest)) {
+        if (showToast) toast.success(`Saved ${latest.fileName}`);
+        return true;
+      }
+    }
+    return false;
+  }, [isSnapshotSaved, saveNow, scheduleRecoveryDraft, storageAvailable]);
 
   // Renames a file inside the project: rekeys the files map, rewrites INCLUDE
   // references, updates the open buffer/active file if affected, and persists.
@@ -909,9 +717,7 @@ export default function Editor() {
     const target = isSingleFile
       ? FileOperations.getAvailableFileName(requested, fileId)
       : requested;
-    if (target === fileId) {
-      return { nextFilename: fileId, sourceName: fileId };
-    }
+    if (target === fileId) return;
 
     const next = renameProjectFile(live, fileId, target);
     if (next === live) {
@@ -922,33 +728,19 @@ export default function Editor() {
 
     setCurrentProject(next);
     const activeAfter = fileId === activeFileId ? nextFilename : activeFileId;
-    if (fileId === activeFileId) {
-      setActiveFileId(nextFilename);
-      setCurrentDocument((document) => ({ ...document, filename: nextFilename, updatedAt: Date.now() }));
-    }
+    setActiveFileId(activeAfter);
 
-    // INCLUDE rewrites may have touched the open buffer.
+    // Apply the INCLUDE rewrite as an edit, preserving undo history.
     const activeSourceBefore = live.files[activeFileId].content;
     const activeSourceAfter = next.files[activeAfter].content;
-    if (activeSourceAfter !== activeSourceBefore) {
-      if (editorRef.current) {
-        const change = getSingleTextChange(activeSourceBefore, activeSourceAfter);
-        editorRef.current.replaceRange(change.from, change.to, change.insert, "input.rename");
-      } else {
-        resetBufferedSource(activeSourceAfter);
-        setCurrentDocument((document) => ({ ...document, source: activeSourceAfter, updatedAt: Date.now() }));
-      }
+    if (editorRef.current && activeSourceAfter !== activeSourceBefore) {
+      const change = getSingleTextChange(activeSourceBefore, activeSourceAfter);
+      editorRef.current.replaceRange(change.from, change.to, change.insert, "input.rename");
     }
 
-    FileOperations.clearRecoveryDraft(fileId);
-    await persistProject(next, false);
-    return { nextFilename, sourceName: fileId };
-  }, [activeFileId, getLiveProject, persistProject, resetBufferedSource]);
-
-  const renameActiveDocumentInProject = useCallback(
-    (requestedName: string) => handleRenameProjectFileById(activeFileId, requestedName),
-    [activeFileId, handleRenameProjectFileById],
-  );
+    compileLive(projectToCompileInput(next));
+    await persistProject(next);
+  }, [activeFileId, compileLive, getLiveProject, persistProject]);
 
   const handleInlineProjectFileRename = useCallback(async (fileId: string, requestedName: string) => {
     try {
@@ -959,58 +751,46 @@ export default function Editor() {
     }
   }, [handleRenameProjectFileById]);
 
+  const handleRenameCurrentDocument = useCallback(
+    (name: string) => handleInlineProjectFileRename(activeFileId, name),
+    [activeFileId, handleInlineProjectFileRename],
+  );
 
   const {
     pendingAction,
     setPendingAction,
     isSavingBeforeAction,
-    fileAction,
-    setFileAction,
+    isDuplicateProjectOpen,
+    setIsDuplicateProjectOpen,
     isLocalSavesOpen,
     setIsLocalSavesOpen,
     deleteTarget,
     setDeleteTarget,
-    saveCurrentDocument,
     handleNew,
     handleOpenFromDisk,
     handleOpenRecent,
     handleOpenManagedFile,
     handleSaveAndContinue,
     handleDiscardAndContinue,
-    openFileActionDialog,
     handleDuplicateProject,
-    getFileActionInitialName,
-    getFileActionExtension,
-    handleConfirmFileAction,
-    handleRenameCurrentDocument,
+    duplicateProjectExtension,
+    handleConfirmDuplicateProject,
     handleDuplicateLocalFile,
     handleDeleteLocalFiles,
     handleConfirmDeleteLocalFile,
   } = useEditorDocumentActions({
-    currentDocument,
-    setCurrentDocument,
-    setRecentFiles,
-    applyLoadedProjectFile,
-    currentSaveFileName: localSaveFileName,
-    getCurrentSaveFile: getCurrentSaveFileForAction,
-    persistCurrentSave: persistProjectNow,
-    renameActiveDocument: renameActiveDocumentInProject,
+    project: currentProject,
+    settings: projectSettings,
+    storageKey: activeStorageRef.current.fileName ?? localSaveFileName,
+    openProject,
+    getLiveProject,
+    saveCurrentDocument,
+    hasUnsavedChanges,
     recoveredAt,
-    setRecoveredAt,
-    setIsRecoveryBannerDismissed,
-    autosave,
-    getCurrentSource,
-    cancelPendingRecoveryDraft,
-    resetBufferedSource,
-    compileLive,
-    stopStory,
+    discardRecoveryDraft,
   });
 
-  // Show error toasts for save failures
-  useSaveErrorToast({
-    saveState: autosave.saveState,
-    fileName: localSaveFileName
-  });
+  useSaveErrorToast({ saveState, fileName: localSaveFileName });
 
   // Compile the Ink source on initial load, without the typing idle timer.
   // Desktop waits for the CodeMirror chunk so the compiler worker and inkjs
@@ -1025,7 +805,7 @@ export default function Editor() {
       frameId = window.requestAnimationFrame(() => {
         timeoutId = window.setTimeout(() => {
           if (!cancelled) {
-            compileInitial(() => getProjectCompileInput(getLiveProjectRef.current()));
+            compileInitial(() => projectToCompileInput(latestProjectRef.current.getLiveProject()));
           }
         }, 0);
       });
@@ -1045,35 +825,14 @@ export default function Editor() {
     };
   }, [compileInitial]);
 
-  const handleSourceChange = useCallback((newSource: string) => {
-    if (newSource === currentDocument.source) return;
+  const handleSourceChange = useCallback((source: string) => {
+    const next = withProjectFileSource(currentProject, activeFileId, source);
+    if (next === currentProject) return;
     meaningfulEditProjectIdRef.current = currentProject.id;
-    const nextProject = withProjectFileSource(currentProject, activeFileId, newSource);
-    setCurrentProject(nextProject);
-    scheduleRecoveryDraft(currentDocument.filename, newSource, {
-      title: currentDocument.title,
-      author: currentDocument.author,
-      htmlExport: currentDocument.htmlExport,
-      storyTypeface: currentDocument.storyTypeface,
-      previewMode: currentDocument.previewMode,
-    });
-    scheduleSourceState(newSource);
-    compileLive(getProjectCompileInput(nextProject));
-  }, [
-    activeFileId,
-    compileLive,
-    currentDocument.source,
-    currentProject.id,
-    currentDocument.author,
-    currentDocument.filename,
-    currentDocument.htmlExport,
-    currentDocument.previewMode,
-    currentDocument.storyTypeface,
-    currentDocument.title,
-    currentProject,
-    scheduleRecoveryDraft,
-    scheduleSourceState,
-  ]);
+    setCurrentProject(next);
+    scheduleRecoveryDraft(() => projectSaveSnapshot(next, projectSettings), activeStorageRef.current.fileName);
+    compileLive(projectToCompileInput(next));
+  }, [activeFileId, compileLive, currentProject, projectSettings, scheduleRecoveryDraft]);
 
   const formatRecoveredAt = (timestamp: number) => {
     return new Intl.DateTimeFormat(undefined, {
@@ -1102,39 +861,22 @@ export default function Editor() {
     restartStory();
   }, [restartStory]);
 
-  const handleSave = useCallback(async () => {
-    await persistProjectNow(true);
-  }, [persistProjectNow]);
-
-  const createProjectBundleBlob = useCallback(async () => {
-    const { createInkPadBundleBlob } = await import("@/lib/inkpad-bundle");
-    return createInkPadBundleBlob(getLiveProject(), {
-      title: currentDocument.title,
-      author: currentDocument.author,
-      htmlExport: currentDocument.htmlExport,
-      storyTypeface: currentDocument.storyTypeface,
-      previewMode: currentDocument.previewMode,
-    });
-  }, [
-    currentDocument.author,
-    currentDocument.htmlExport,
-    currentDocument.previewMode,
-    currentDocument.storyTypeface,
-    currentDocument.title,
-    getLiveProject,
-  ]);
+  const handleSave = useCallback(() => {
+    void saveCurrentDocument(true);
+  }, [saveCurrentDocument]);
 
   const exportProjectArchive = useCallback(async (extension: ".inkpad" | ".zip") => {
+    const project = getLiveProject();
+    const inkpadName = getProjectExportName(project);
     const [blob, { downloadBlob }] = await Promise.all([
-      createProjectBundleBlob(),
+      createProjectBundleBlob(project, projectSettings),
       import("@/features/files/fileDownload"),
     ]);
-    const inkpadName = getProjectExportName(getLiveProject());
     downloadBlob(
       blob,
       extension === ".zip" ? replaceFilenameExtension(inkpadName, ".zip") : inkpadName,
     );
-  }, [createProjectBundleBlob, getLiveProject]);
+  }, [getLiveProject, projectSettings]);
 
   const handleExportProject = useCallback(async () => {
     try {
@@ -1156,19 +898,9 @@ export default function Editor() {
     if (!Object.prototype.hasOwnProperty.call(currentProject.files, fileId)) return;
 
     if (fileId !== activeFileId) {
-      const activeSource = editorRef.current?.getValue() ?? currentDocument.source;
-      const projectWithLatestActiveFile = withProjectFileSource(currentProject, activeFileId, activeSource);
-      const nextSource = getProjectFileSource(projectWithLatestActiveFile, fileId);
-      setCurrentProject(projectWithLatestActiveFile);
+      setCurrentProject(getLiveProject());
       setActiveFileId(fileId);
       setEditorBufferKey((key) => key + 1);
-      resetBufferedSource(nextSource);
-      setCurrentDocument((document) => ({
-        ...document,
-        filename: fileId,
-        source: nextSource,
-        updatedAt: Date.now(),
-      }));
     }
     setMobileDrawer(null);
     setMobileTab("code");
@@ -1183,11 +915,10 @@ export default function Editor() {
     }, 0);
   }, [
     activeFileId,
-    currentDocument.source,
-    currentProject,
+    currentProject.files,
+    getLiveProject,
     focusedPanel,
     isMobile,
-    resetBufferedSource,
   ]);
 
   const goToCompileError = useCallback((error: InkCompilerError, focusEditor = true) => {
@@ -1201,9 +932,9 @@ export default function Editor() {
 
   const handleRun = useCallback(async () => {
     // Use the editor's value as source of truth and do immediate compile
-    const sourceToCompile = editorRef.current?.getValue() ?? currentDocument.source;
-    const projectToCompile = withProjectFileSource(currentProject, activeFileId, sourceToCompile);
-    const compileInput = getProjectCompileInput(projectToCompile);
+    const projectToCompile = getLiveProject();
+    const sourceToCompile = getProjectFileSource(projectToCompile, activeFileId);
+    const compileInput = projectToCompileInput(projectToCompile);
     const compileStartedAt = performance.now();
     const result = await compileNow(compileInput);
     const editorContext = runEditorContextRef.current;
@@ -1238,29 +969,21 @@ export default function Editor() {
         }
       }
     }
-  }, [activeFileId, compileNow, currentDocument.source, currentProject, focusedPanel, isMobile, runStory, showProblems]);
+  }, [activeFileId, compileNow, currentProject.id, focusedPanel, getLiveProject, isMobile, runStory, showProblems]);
 
   // ── Naming fan-out: # title: tag → project name → {entry file, export name} ──
   // Story Title resolves from the entry file's own source (not compiled
   // globalTags, which can splice in tags from INCLUDEd files).
-  const entryFileSource = activeFileId === currentProject.entryFile
-    ? currentDocument.source
-    : getProjectFileSource(currentProject, currentProject.entryFile);
-  const sourceTagTitle = useMemo(
-    () => parseTagsFromSource(entryFileSource).metadata.title,
-    [entryFileSource],
-  );
-  const resolvedStoryTitle = useMemo(() => resolveMetadata(
-    parseTagsFromSource(entryFileSource),
-    { title: currentDocument.title, author: currentDocument.author ?? null },
-    currentProject.entryFile,
-  ).title, [currentDocument.author, currentDocument.title, currentProject.entryFile, entryFileSource]);
+  const entryFileSource = getProjectFileSource(currentProject, currentProject.entryFile);
+  const entryFileTags = useMemo(() => parseTagsFromSource(entryFileSource), [entryFileSource]);
+  const sourceTagTitle = entryFileTags.metadata.title;
+  const resolvedStoryTitle = resolveMetadata(entryFileTags, projectSettings, currentProject.entryFile).title;
 
   // Name and export name follow the title tag immediately (no editor impact).
   useEffect(() => {
     if (!sourceTagTitle) return;
     setCurrentProject((project) => reconcileProjectNaming(project, sourceTagTitle, { renameEntryFile: false }));
-  }, [sourceTagTitle]);
+  }, [currentProject.id, sourceTagTitle]);
 
   // The entry-file rename leg is debounced: renaming mid-keystroke would churn
   // the storage key while the user is still typing the title tag.
@@ -1276,12 +999,11 @@ export default function Editor() {
     } catch {
       // Storage unavailable — rename in memory only.
     }
-    const previousEntryFile = live.entryFile;
     setCurrentProject(next);
     setActiveFileId(next.entryFile);
-    setCurrentDocument((document) => ({ ...document, filename: next.entryFile, updatedAt: Date.now() }));
-    FileOperations.clearRecoveryDraft(previousEntryFile);
-  }, [getLiveProject, sourceTagTitle]);
+    scheduleRecoveryDraft(() => projectSaveSnapshot(next, projectSettings), activeStorageRef.current.fileName);
+    compileLive(projectToCompileInput(next));
+  }, [compileLive, getLiveProject, projectSettings, scheduleRecoveryDraft, sourceTagTitle]);
 
   useEffect(() => {
     const wouldRename = reconcileProjectNaming(currentProject, sourceTagTitle ?? "");
@@ -1307,15 +1029,13 @@ export default function Editor() {
         // Storage unavailable — keep the in-memory rename.
       }
     }
-    const previousEntryFile = live.entryFile;
     setCurrentProject(next);
-    if (next.entryFile !== previousEntryFile) {
+    if (next.entryFile !== live.entryFile) {
       setActiveFileId(next.entryFile);
-      setCurrentDocument((document) => ({ ...document, filename: next.entryFile, updatedAt: Date.now() }));
-      FileOperations.clearRecoveryDraft(previousEntryFile);
+      compileLive(projectToCompileInput(next));
     }
-    void persistProject(next, false);
-  }, [getLiveProject, persistProject]);
+    void persistProject(next);
+  }, [compileLive, getLiveProject, persistProject]);
 
   const handleRenameManagedProject = useCallback(async (fileName: string, requestedName: string) => {
     const trimmed = requestedName.trim();
@@ -1323,44 +1043,22 @@ export default function Editor() {
       throw new Error("Project name cannot be empty.");
     }
 
-    if (fileName === localSaveFileName) {
+    if (fileName === localSaveFileName || fileName === activeStorageRef.current.fileName) {
       const live = getLiveProject();
-      const pinned = pinProjectName(live, trimmed);
-      let next = reconcileProjectNaming(pinned, "");
+      const next = reconcileProjectNaming(pinProjectName(live, trimmed), "");
       const nextStorageName = getProjectStorageName(next);
       if (FileOperations.getAvailableFileName(nextStorageName, fileName) !== nextStorageName) {
         throw new Error(`${nextStorageName} already exists.`);
       }
 
-      const previousEntryFile = live.entryFile;
-      const content = JSON.stringify(next, null, 2);
-      await persistSaveContent(nextStorageName, content, {
-        title: trimmed,
-        author: currentDocument.author,
-        htmlExport: currentDocument.htmlExport,
-        storyTypeface: currentDocument.storyTypeface,
-        previewMode: currentDocument.previewMode,
-      });
+      const nextSettings = { ...projectSettings, title: trimmed };
       setCurrentProject(next);
-      if (next.entryFile !== previousEntryFile) {
+      setProjectSettings(nextSettings);
+      if (next.entryFile !== live.entryFile) {
         setActiveFileId(next.entryFile);
-        setCurrentDocument((document) => ({
-          ...document,
-          filename: next.entryFile,
-          title: trimmed,
-          updatedAt: Date.now(),
-          lastSavedAt: Date.now(),
-        }));
-        FileOperations.clearRecoveryDraft(previousEntryFile);
-      } else {
-        setCurrentDocument((document) => ({
-          ...document,
-          title: trimmed,
-          updatedAt: Date.now(),
-          lastSavedAt: Date.now(),
-        }));
+        compileLive(projectToCompileInput(next));
       }
-      autosave.markSaved(nextStorageName, content);
+      if (!await persistProject(next, nextSettings)) throw new Error("Could not save project name.");
       return;
     }
 
@@ -1378,18 +1076,13 @@ export default function Editor() {
       }
       const nextContent = JSON.stringify(nextProject, null, 2);
       const nextSettings = { ...stored.settings, title: trimmed };
-      if (nextStorageName === fileName) {
-        await FileOperations.saveFile(nextStorageName, nextContent, nextSettings);
-      } else {
-        const renamed = await FileOperations.renameFile(fileName, nextStorageName, {
-          content: nextContent,
-          settings: nextSettings,
-        });
-        if (!renamed) {
-          throw new Error(`${fileName} could not be renamed. The rename was rolled back.`);
-        }
+      const renamed = await FileOperations.renameFile(fileName, nextStorageName, {
+        content: nextContent,
+        settings: nextSettings,
+      });
+      if (!renamed) {
+        throw new Error(`${fileName} could not be renamed. The rename was rolled back.`);
       }
-      setRecentFiles(FileOperations.getAllFiles());
       return;
     }
 
@@ -1405,18 +1098,7 @@ export default function Editor() {
     if (!renamed) {
       throw new Error(`${fileName} could not be renamed.`);
     }
-    setRecentFiles(FileOperations.getAllFiles());
-  }, [
-    autosave,
-    currentDocument.author,
-    currentDocument.htmlExport,
-    currentDocument.previewMode,
-    currentDocument.storyTypeface,
-    getLiveProject,
-    localSaveFileName,
-    persistSaveContent,
-    setRecentFiles,
-  ]);
+  }, [compileLive, getLiveProject, localSaveFileName, persistProject, projectSettings]);
 
   const requestInlineProjectFileRename = useCallback((fileId: string) => {
     setInlineRenameRequest((request) => ({
@@ -1433,8 +1115,7 @@ export default function Editor() {
       normalizedPath = `untitled-${index}.ink`;
     }
 
-    const activeSource = editorRef.current?.getValue() ?? currentDocument.source;
-    const projectWithLatestActiveFile = withProjectFileSource(currentProject, activeFileId, activeSource);
+    const projectWithLatestActiveFile = getLiveProject();
     const nextProject = {
       ...projectWithLatestActiveFile,
       files: {
@@ -1446,14 +1127,8 @@ export default function Editor() {
     setActiveFileId(normalizedPath);
     editorAutoFocusRef.current = false;
     setEditorBufferKey((key) => key + 1);
-    resetBufferedSource("");
-    setCurrentDocument((document) => ({
-      ...document,
-      filename: normalizedPath,
-      source: "",
-      updatedAt: Date.now(),
-    }));
-    compileLive(getProjectCompileInput(nextProject));
+    scheduleRecoveryDraft(() => projectSaveSnapshot(nextProject, projectSettings), activeStorageRef.current.fileName);
+    compileLive(projectToCompileInput(nextProject));
     setIsProjectFilesCollapsed(false);
     setIsFilesDrawerOpen(true);
     setMobileTab("code");
@@ -1463,12 +1138,12 @@ export default function Editor() {
       requestInlineProjectFileRename(normalizedPath);
     }, 0);
   }, [
-    activeFileId,
     compileLive,
-    currentDocument.source,
-    currentProject,
+    currentProject.files,
+    getLiveProject,
+    projectSettings,
     requestInlineProjectFileRename,
-    resetBufferedSource,
+    scheduleRecoveryDraft,
   ]);
 
   const handleDuplicateProjectFile = useCallback(async (fileId: string) => {
@@ -1486,28 +1161,19 @@ export default function Editor() {
       return;
     }
 
-    const nextSource = getProjectFileSource(nextProject, newFileId);
     setCurrentProject(nextProject);
     setActiveFileId(newFileId);
     setEditorBufferKey((key) => key + 1);
-    resetBufferedSource(nextSource);
-    setCurrentDocument((document) => ({
-      ...document,
-      filename: newFileId,
-      source: nextSource,
-      updatedAt: Date.now(),
-    }));
-    compileLive(getProjectCompileInput(nextProject));
+    compileLive(projectToCompileInput(nextProject));
     setIsProjectFilesCollapsed(false);
     setIsFilesDrawerOpen(true);
     setMobileTab("code");
     window.setTimeout(() => editorRef.current?.layout(), 0);
-    await persistProject(nextProject, false);
+    await persistProject(nextProject);
   }, [
     compileLive,
     getLiveProject,
     persistProject,
-    resetBufferedSource,
   ]);
 
   const handleRequestDeleteProjectFile = useCallback((fileId: string) => {
@@ -1542,7 +1208,6 @@ export default function Editor() {
     const nextActiveFileId = fileId === activeFileId
       ? nextProject.entryFile
       : activeFileId;
-    const nextSource = getProjectFileSource(nextProject, nextActiveFileId);
 
     setProjectDeleteTarget(null);
     setCurrentProject(nextProject);
@@ -1550,23 +1215,14 @@ export default function Editor() {
     if (nextActiveFileId !== activeFileId) {
       setEditorBufferKey((key) => key + 1);
     }
-    resetBufferedSource(nextSource);
-    setCurrentDocument((document) => ({
-      ...document,
-      filename: nextActiveFileId,
-      source: nextSource,
-      updatedAt: Date.now(),
-    }));
-    FileOperations.clearRecoveryDraft(fileId);
-    compileLive(getProjectCompileInput(nextProject));
-    await persistProject(nextProject, false);
+    compileLive(projectToCompileInput(nextProject));
+    await persistProject(nextProject);
   }, [
     activeFileId,
     compileLive,
     getLiveProject,
     persistProject,
     projectDeleteTarget,
-    resetBufferedSource,
   ]);
 
   const handleNavigateToKnot = useCallback((knotName: string) => {
@@ -1589,14 +1245,19 @@ export default function Editor() {
     }
   }, [getLiveProject, isRunning, jumpToKnot, switchToProjectFile]);
 
+  const getExportSnapshot = useCallback(() => {
+    const project = getLiveProject();
+    return {
+      source: getProjectFileSource(project, activeFileId),
+      compileInput: projectToCompileInput(project),
+      title,
+      author: projectSettings.author ?? "",
+      filename: activeFileId,
+      createSourceBundle: () => createProjectBundleBlob(project, projectSettings),
+    };
+  }, [activeFileId, getLiveProject, projectSettings, title]);
   const { exportInk, exportJson, exportHtml, isExporting } = useStoryExport({
-    getSource: getCurrentSource,
-    getCompileInput: () => getProjectCompileInput(getLiveProject()),
-    title,
-    author: currentDocument.author ?? "",
-    filename: currentDocument.filename,
-    compileStory: compileNow,
-    createSourceBundle: createProjectBundleBlob,
+    getSnapshot: getExportSnapshot,
     onError: handleExportError,
   });
 
@@ -1628,54 +1289,30 @@ export default function Editor() {
   // Story settings (stored title fallback, author, export options). Never
   // touches the project name — that's the topbar's job, and the two are
   // independent now.
-  const handleProjectSettingsChange = useCallback(async (updates: {
-    title?: string;
-    author?: string;
-    htmlExport?: InkDocument["htmlExport"];
-    storyTypeface?: InkDocument["storyTypeface"];
-    previewMode?: PreviewMode;
-  }) => {
-    const nextDocument = { ...currentDocument, ...updates, updatedAt: Date.now() };
-    setCurrentDocument(nextDocument);
-
-    try {
-      const project = getLiveProject();
-      const settingsFileName = getProjectStorageName(project);
-      const settingsContent = JSON.stringify(project, null, 2);
-      await persistSaveContent(settingsFileName, settingsContent, {
-        title: nextDocument.title,
-        author: nextDocument.author,
-        htmlExport: nextDocument.htmlExport,
-        storyTypeface: nextDocument.storyTypeface,
-        previewMode: nextDocument.previewMode,
-      });
-      autosave.markSaved(settingsFileName, settingsContent);
-    } catch (error) {
-      toast.error("Could not save story settings", { description: error instanceof Error ? error.message : "Unknown error" });
-    }
-  }, [
-    autosave,
-    currentDocument,
-    getLiveProject,
-    persistSaveContent,
-  ]);
+  const handleProjectSettingsChange = useCallback(async (updates: StoredStorySettings) => {
+    const { getLiveProject, settings } = latestProjectRef.current;
+    const nextSettings = { ...settings, ...updates };
+    latestProjectRef.current.settings = nextSettings;
+    setProjectSettings(nextSettings);
+    await persistProject(getLiveProject(), nextSettings);
+  }, [persistProject]);
 
   const effectiveStoryTypeface: HtmlExportFont =
-    currentDocument.storyTypeface
-    ?? currentDocument.htmlExport?.font
+    projectSettings.storyTypeface
+    ?? projectSettings.htmlExport?.font
     ?? DEFAULT_HTML_EXPORT_APPEARANCE.font;
 
   const handleStoryTypefaceChange = useCallback((storyTypeface: HtmlExportFont) => {
     void handleProjectSettingsChange({
       storyTypeface,
-      htmlExport: currentDocument.htmlExport
-        ? { ...currentDocument.htmlExport, font: storyTypeface }
+      htmlExport: projectSettings.htmlExport
+        ? { ...projectSettings.htmlExport, font: storyTypeface }
         : undefined,
     });
-  }, [currentDocument.htmlExport, handleProjectSettingsChange]);
+  }, [projectSettings.htmlExport, handleProjectSettingsChange]);
 
   const handleWriteTag = useCallback((field: MetadataField, value: string | null) => {
-    const current = editorRef.current?.getValue() ?? currentDocument.source;
+    const current = getCurrentSource();
     const newSource = value === null
       ? removeTopLevelTag(current, field)
       : setTopLevelTag(current, field, value);
@@ -1688,7 +1325,7 @@ export default function Editor() {
     }
 
     handleSourceChange(newSource);
-  }, [currentDocument.source, handleSourceChange]);
+  }, [getCurrentSource, handleSourceChange]);
 
   const handleSetFileTheme = useCallback((theme: HtmlExportTheme) => {
     handleWriteTag("theme", theme);
@@ -1700,7 +1337,7 @@ export default function Editor() {
   const resolvedFromSystem = preferences.previewTheme === "inkpad" && preferences.theme === "system";
 
   const handleJumpToTagLine = useCallback((field: MetadataField) => {
-    const source = editorRef.current?.getValue() ?? currentDocument.source;
+    const source = getCurrentSource();
     const line = findTopLevelTagLine(source, field);
     if (line !== null) {
       setIsSettingsOpen(false);
@@ -1709,15 +1346,15 @@ export default function Editor() {
         editorRef.current?.focus();
       });
     }
-  }, [currentDocument.source]);
+  }, [getCurrentSource]);
 
   const storyMetadata = resolveMetadata(
     parsedGlobalTags,
     {
       title,
-      author: currentDocument.author,
+      author: projectSettings.author,
     },
-    currentDocument.filename,
+    activeFileId,
   );
 
   const handleHtmlExport = useCallback(async (request: HtmlExportRequest) => {
@@ -1725,9 +1362,10 @@ export default function Editor() {
       rememberChoices,
       ...htmlExport
     } = request;
+    const exportingProject = activeStorageRef.current;
     const result = await exportHtml(htmlExport);
     if (!result.ok) return result;
-    if (rememberChoices) {
+    if (rememberChoices && activeStorageRef.current === exportingProject) {
       await handleProjectSettingsChange({
         htmlExport,
         storyTypeface: htmlExport.font,
@@ -1737,16 +1375,16 @@ export default function Editor() {
   }, [exportHtml, handleProjectSettingsChange]);
 
   const projectSymbolTables = useMemo(() => (
-    getSortedProjectFileIds(currentProjectForSave).map((fileId) => ({
+    getSortedProjectFileIds(currentProject).map((fileId) => ({
       fileId,
-      table: buildSymbolTable(getProjectFileSource(currentProjectForSave, fileId), fileId),
+      table: buildSymbolTable(getProjectFileSource(currentProject, fileId), fileId),
     }))
-  ), [currentProjectForSave]);
+  ), [currentProject]);
   const inkpadDiagnostics = useMemo(() => {
-    const entryTable = projectSymbolTables.find(({ fileId }) => fileId === currentProjectForSave.entryFile)?.table;
+    const entryTable = projectSymbolTables.find(({ fileId }) => fileId === currentProject.entryFile)?.table;
     const missingStartDiagnostic = entryTable ? getMissingStartDiagnostic(entryTable) : null;
     return missingStartDiagnostic ? [missingStartDiagnostic] : [];
-  }, [currentProjectForSave.entryFile, projectSymbolTables]);
+  }, [currentProject.entryFile, projectSymbolTables]);
   const projectSymbols = useMemo(() => (
     projectSymbolTables.flatMap(({ table }) => table.symbols)
   ), [projectSymbolTables]);
@@ -1846,7 +1484,7 @@ export default function Editor() {
     setCustomSnippetToDelete(null);
   }, [customSnippetToDelete, snippetLibrary]);
 
-  const projectFileIds = useMemo(() => getSortedProjectFileIds(currentProjectForSave), [currentProjectForSave]);
+  const projectFileIds = useMemo(() => getSortedProjectFileIds(currentProject), [currentProject]);
   const mobileCodeTabLabel = projectFileIds.length > 1 ? (
     <span className="flex min-w-0 items-center gap-1.5">
       <span className="shrink-0 leading-none">Code</span>
@@ -1976,7 +1614,7 @@ export default function Editor() {
         <div className="min-h-0 flex-1">
           <CodeEditorPane
             editorRef={editorRef}
-            value={currentDocument.source}
+            value={activeSource}
             onChange={handleSourceChange}
             onEditCommit={commitLiveCompile}
             onControlStateChange={setEditorControlState}
@@ -2027,7 +1665,7 @@ export default function Editor() {
       restoreNoticeKnot={restoreNoticeKnot}
       onDismissRestoreNotice={dismissRestoreNotice}
       showHeader={!isMobile && focusedPanel === null}
-      previewMode={currentDocument.previewMode ?? "transcript"}
+      previewMode={projectSettings.previewMode ?? "transcript"}
       previewFontSize={preferences.previewFontSize}
       previewTheme={preferences.previewTheme}
       storyTypeface={effectiveStoryTypeface}
@@ -2129,10 +1767,10 @@ export default function Editor() {
         onNewFile={handleAddProjectFile}
         onOpen={handleOpenFromDisk}
         recentFiles={recentFiles}
-        currentFileName={currentDocument.filename}
+        currentFileName={activeFileId}
         currentSaveFileName={localSaveFileName}
         exportMetadata={storyMetadata}
-        savedHtmlExport={currentDocument.htmlExport}
+        savedHtmlExport={projectSettings.htmlExport}
         storyTypeface={effectiveStoryTypeface}
         onOpenRecent={handleOpenRecent}
         onSave={handleSave}
@@ -2153,10 +1791,10 @@ export default function Editor() {
         isExporting={isExporting}
         hasMultipleFiles={hasMultipleProjectFiles}
         onNavigateToKnot={handleNavigateToKnot}
-        saveState={autosave.saveState}
+        saveState={saveState}
         openStorageDetailsSignal={storageDetailsRequest.signal}
         focusRequestedStorageDetails={storageDetailsRequest.userInitiated}
-        saveErrorMessage={saveErrorDetails?.filename === localSaveFileName && saveErrorDetails.projectId === currentProjectForSave.id
+        saveErrorMessage={saveErrorDetails?.filename === localSaveFileName && saveErrorDetails.projectId === currentProject.id
           ? saveErrorDetails.message
           : undefined}
       />
@@ -2169,10 +1807,10 @@ export default function Editor() {
             activeTab={settingsTab}
             onActiveTabChange={setSettingsTab}
             parsedGlobalTags={parsedGlobalTags}
-            currentFileName={currentDocument.filename}
+            currentFileName={activeFileId}
             storyTitle={resolvedStoryTitle}
-            author={currentDocument.author}
-            previewMode={currentDocument.previewMode ?? "transcript"}
+            author={projectSettings.author}
+            previewMode={projectSettings.previewMode ?? "transcript"}
             storyTypeface={effectiveStoryTypeface}
             onWriteTag={handleWriteTag}
             onStoryDetailsChange={(updates) => {
@@ -2188,17 +1826,13 @@ export default function Editor() {
           />
         )}
 
-        {fileAction !== null && (
+        {isDuplicateProjectOpen && (
           <LazyFileActionDialog
-            mode={fileAction.mode}
-            initialName={getFileActionInitialName()}
-            extension={getFileActionExtension()}
-            onOpenChange={(open) => {
-              if (!open) {
-                setFileAction(null);
-              }
-            }}
-            onConfirm={handleConfirmFileAction}
+            mode="duplicate-project"
+            initialName={`${currentProject.name} (copy)`}
+            extension={duplicateProjectExtension}
+            onOpenChange={setIsDuplicateProjectOpen}
+            onConfirm={handleConfirmDuplicateProject}
           />
         )}
 
@@ -2380,7 +2014,7 @@ export default function Editor() {
         <div className="flex items-center justify-between gap-3 border-b border-border-color bg-amber-500/10 px-4 py-2 text-[0.8125rem] text-text-emphasis">
           <div className="min-w-0">
             <span className="font-medium text-warning">Recovered unsaved changes</span>
-            <span className="text-text-secondary"> from {formatRecoveredAt(recoveredAt)} in {currentDocument.filename}</span>
+            <span className="text-text-secondary"> from {formatRecoveredAt(recoveredAt)} in {activeFileId}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button
@@ -2413,8 +2047,8 @@ export default function Editor() {
             <AlertDialogTitle>Save changes first?</AlertDialogTitle>
             <AlertDialogDescription className="text-text-secondary">
               {pendingAction
-                ? `You have unsaved changes in ${currentDocument.filename}. Save before you ${pendingAction.label}?`
-                : `You have unsaved changes in ${currentDocument.filename}.`}
+                ? `You have unsaved changes in ${activeFileId}. Save before you ${pendingAction.label}?`
+                : `You have unsaved changes in ${activeFileId}.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

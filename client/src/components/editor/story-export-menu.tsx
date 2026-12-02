@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-interface StoryExportMenuProps {
+interface StoryExportOptions {
   onExportInk: () => void | Promise<void>;
   onExportProject?: () => void | Promise<void>;
   onExportProjectZip?: () => void | Promise<void>;
@@ -21,17 +21,24 @@ interface StoryExportMenuProps {
   onConfigureHtml: () => void;
   hasMultipleFiles?: boolean;
   isExporting?: boolean;
-  /** Medium-width toolbar tier: render the trigger as an icon with a tooltip. */
+}
+
+interface StoryExportMenuProps {
+  actions: ReturnType<typeof getStoryExportActions>;
   iconOnly?: boolean;
 }
 
-interface ExportMenuItemProps {
+interface StoryExportAction {
+  id: "ink" | "project" | "zip" | "json" | "html";
   icon: LucideIcon;
   title: string;
+  mobileTitle: string;
   description: string;
-  disabled?: boolean;
-  onSelect: () => void;
+  disabled: boolean;
+  onSelect: () => void | Promise<void>;
 }
+
+type ExportMenuItemProps = Pick<StoryExportAction, "icon" | "title" | "description" | "disabled" | "onSelect">;
 
 function ExportMenuItem({ icon: Icon, title, description, disabled, onSelect }: ExportMenuItemProps) {
   return (
@@ -57,7 +64,7 @@ function GroupLabel({ children }: { children: string }) {
   );
 }
 
-export function StoryExportMenu({
+export function getStoryExportActions({
   onExportInk,
   onExportProject,
   onExportProjectZip,
@@ -65,10 +72,83 @@ export function StoryExportMenu({
   onConfigureHtml,
   hasMultipleFiles = false,
   isExporting = false,
-  iconOnly = false,
-}: StoryExportMenuProps) {
+}: StoryExportOptions): { source: StoryExportAction[]; build: StoryExportAction[] } {
+  const source: StoryExportAction[] = [
+    {
+      id: "ink",
+      icon: FileText,
+      title: "Ink source (.ink)",
+      mobileTitle: "Current .ink file",
+      description: "This file, for editing in any Ink tool.",
+      disabled: isExporting,
+      onSelect: onExportInk,
+    },
+  ];
+
+  if (hasMultipleFiles && onExportProject) {
+    source.push({
+      id: "project",
+      icon: FileArchive,
+      title: "InkPad project (.inkpad)",
+      mobileTitle: "Full .inkpad project",
+      description: "Every file in this project. Reopens in InkPad.",
+      disabled: isExporting,
+      onSelect: onExportProject,
+    });
+
+    if (onExportProjectZip) {
+      source.push({
+        id: "zip",
+        icon: FileArchive,
+        title: "Project ZIP",
+        mobileTitle: "Project ZIP",
+        description: "The same files as a standard ZIP.",
+        disabled: isExporting,
+        onSelect: onExportProjectZip,
+      });
+    }
+  }
+
+  return {
+    source,
+    build: [
+      {
+        id: "json",
+        icon: Braces,
+        title: "Compiled JSON",
+        mobileTitle: "JSON",
+        description: "Runtime story for inkjs or a custom engine.",
+        disabled: isExporting,
+        onSelect: onExportJson,
+      },
+      {
+        id: "html",
+        icon: MonitorPlay,
+        title: "Playable HTML…",
+        mobileTitle: "Playable HTML",
+        description: "Standalone web page with theme and typeface options.",
+        disabled: isExporting,
+        onSelect: onConfigureHtml,
+      },
+    ],
+  };
+}
+
+function renderExportAction({ id, icon, title, description, disabled, onSelect }: StoryExportAction) {
+  return (
+    <ExportMenuItem
+      key={id}
+      icon={icon}
+      title={title}
+      description={description}
+      disabled={disabled}
+      onSelect={id === "html" ? () => void window.setTimeout(onSelect, 0) : () => void onSelect()}
+    />
+  );
+}
+
+export function StoryExportMenu({ actions, iconOnly = false }: StoryExportMenuProps) {
   const [open, setOpen] = useState(false);
-  const showProjectExports = hasMultipleFiles && Boolean(onExportProject);
   const triggerClassName = cn(
     "text-[0.8125rem] text-text-primary hover:bg-accent hover:text-text-emphasis data-[state=open]:bg-accent data-[state=open]:text-text-emphasis",
     iconOnly ? "h-8 w-8 p-0" : "h-8 gap-1.5 px-2.5",
@@ -107,51 +187,14 @@ export function StoryExportMenu({
       <DropdownMenuContent align="start" className="w-[288px] border-border-color bg-panel-bg p-1.5 shadow-md">
         <DropdownMenuGroup>
           <GroupLabel>Source</GroupLabel>
-          <ExportMenuItem
-            icon={FileText}
-            title="Ink source (.ink)"
-            description="This file, for editing in any Ink tool."
-            disabled={isExporting}
-            onSelect={() => void onExportInk()}
-          />
-          {showProjectExports && onExportProject && (
-            <ExportMenuItem
-              icon={FileArchive}
-              title="InkPad project (.inkpad)"
-              description="Every file in this project. Reopens in InkPad."
-              disabled={isExporting}
-              onSelect={() => void onExportProject()}
-            />
-          )}
-          {showProjectExports && onExportProjectZip && (
-            <ExportMenuItem
-              icon={FileArchive}
-              title="Project ZIP"
-              description="The same files as a standard ZIP."
-              disabled={isExporting}
-              onSelect={() => void onExportProjectZip()}
-            />
-          )}
+          {actions.source.map(renderExportAction)}
         </DropdownMenuGroup>
 
         <DropdownMenuSeparator className="my-1 bg-border-color/60" />
 
         <DropdownMenuGroup>
           <GroupLabel>Build</GroupLabel>
-          <ExportMenuItem
-            icon={Braces}
-            title="Compiled JSON"
-            description="Runtime story for inkjs or a custom engine."
-            disabled={isExporting}
-            onSelect={() => void onExportJson()}
-          />
-          <ExportMenuItem
-            icon={MonitorPlay}
-            title="Playable HTML…"
-            description="Standalone web page with theme and typeface options."
-            disabled={isExporting}
-            onSelect={() => window.setTimeout(onConfigureHtml, 0)}
-          />
+          {actions.build.map(renderExportAction)}
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>

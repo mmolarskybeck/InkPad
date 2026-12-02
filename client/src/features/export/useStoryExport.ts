@@ -1,79 +1,73 @@
 import { useCallback, useState } from "react";
-import type { CompileInkSource } from "./storyExportService";
 import type { HtmlExportOptions, StoryHtmlExportResult } from "./html-export-options";
 import type { InkCompileInput } from "@/types/worker-messages";
 import { trackExportClicked } from "@/lib/analytics";
+import { compileInkScript } from "@/lib/ink-compiler";
 
-interface UseStoryExportOptions {
-  getSource: () => string;
-  getCompileInput?: () => InkCompileInput;
+interface StoryExportSnapshot {
+  source: string;
+  compileInput: InkCompileInput;
   title: string;
   author: string;
   filename: string;
-  compileStory: CompileInkSource;
-  createSourceBundle?: () => Promise<Blob>;
+  createSourceBundle: () => Promise<Blob>;
+}
+
+interface UseStoryExportOptions {
+  getSnapshot: () => StoryExportSnapshot;
   onError?: (message: string, error: unknown) => void;
 }
 
-export function useStoryExport({
-  getSource,
-  getCompileInput,
-  title,
-  author,
-  filename,
-  compileStory,
-  createSourceBundle,
-  onError,
-}: UseStoryExportOptions) {
+export function useStoryExport({ getSnapshot, onError }: UseStoryExportOptions) {
   const [isExporting, setIsExporting] = useState(false);
 
   const exportInk = useCallback(async () => {
-    const source = getSource();
-    trackExportClicked({ format: "ink", storyText: source });
     setIsExporting(true);
     try {
+      const snapshot = getSnapshot();
+      trackExportClicked({ format: "ink", storyText: snapshot.source });
       const { exportInkSource } = await import("./storyExportService");
-      exportInkSource({ source, filename });
+      exportInkSource({ source: snapshot.source, filename: snapshot.filename });
     } catch (error) {
       onError?.("Failed to export Ink", error);
     } finally {
       setIsExporting(false);
     }
-  }, [filename, getSource, onError]);
+  }, [getSnapshot, onError]);
 
   const exportJson = useCallback(async () => {
-    const source = getSource();
-    trackExportClicked({ format: "json", storyText: source });
     setIsExporting(true);
     try {
+      const snapshot = getSnapshot();
+      trackExportClicked({ format: "json", storyText: snapshot.source });
       const { exportCompiledJson } = await import("./storyExportService");
       await exportCompiledJson({
-        source: getCompileInput?.() ?? source,
-        title,
-        filename,
-        compileStory,
+        source: snapshot.compileInput,
+        title: snapshot.title,
+        filename: snapshot.filename,
+        compileStory: compileInkScript,
       });
     } catch (error) {
       onError?.("Failed to export JSON", error);
     } finally {
       setIsExporting(false);
     }
-  }, [compileStory, filename, getCompileInput, getSource, onError, title]);
+  }, [getSnapshot, onError]);
 
   const exportHtml = useCallback(async (htmlOptions: HtmlExportOptions): Promise<StoryHtmlExportResult> => {
-    const source = getSource();
-    trackExportClicked({ format: "html", storyText: source });
     setIsExporting(true);
     try {
+      const snapshot = getSnapshot();
+      trackExportClicked({ format: "html", storyText: snapshot.source });
       const { exportStoryHtml } = await import("./storyExportService");
       const exported = await exportStoryHtml({
-        source: getCompileInput?.() ?? source,
-        title,
-        author,
+        source: snapshot.compileInput,
+        title: snapshot.title,
+        author: snapshot.author,
         htmlOptions,
-        filename,
-        compileStory,
-        createSourceBundle,
+        filename: snapshot.filename,
+        compileStory: compileInkScript,
+        createSourceBundle: snapshot.createSourceBundle,
       });
       return { ok: true, ...exported };
     } catch (error) {
@@ -86,7 +80,7 @@ export function useStoryExport({
     } finally {
       setIsExporting(false);
     }
-  }, [author, compileStory, createSourceBundle, filename, getCompileInput, getSource, onError, title]);
+  }, [getSnapshot, onError]);
 
   return {
     exportInk,

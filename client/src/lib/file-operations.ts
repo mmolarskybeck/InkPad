@@ -50,6 +50,7 @@ export class FileOperations {
   private static ready = false;
   private static availability: StorageAvailability = { available: false, reason: 'unavailable' };
   private static writeQueue: Promise<void> = Promise.resolve();
+  private static pendingWrites = new WeakMap<StoredInkDocument, Promise<void>>();
   private static listeners = new Set<() => void>();
   private static channel: BroadcastChannel | null = null;
 
@@ -228,6 +229,7 @@ export class FileOperations {
     this.ready = false;
     this.availability = { available: false, reason: 'unavailable' };
     this.writeQueue = Promise.resolve();
+    this.pendingWrites = new WeakMap();
     this.listeners.clear();
     this.channel?.close();
     this.channel = null;
@@ -339,14 +341,10 @@ export class FileOperations {
     { setActive }: { setActive: boolean },
   ): Promise<void> {
     const now = Date.now();
-    const sourceHash = simpleHash(source);
-
-    // Check if content actually changed
-    const existingDocument = this.loadFile(filename);
+    this.assertReady();
+    const existingDocument = this.cache.get(filename);
     const nextSettings = settings ?? existingDocument?.settings;
-    const contentChanged = existingDocument
-      ? simpleHash(existingDocument.content) !== sourceHash
-      : true;
+    const contentChanged = existingDocument?.content !== source;
     const settingsUnchanged =
       JSON.stringify(existingDocument?.settings ?? {}) === JSON.stringify(nextSettings ?? {});
     if (
@@ -354,8 +352,10 @@ export class FileOperations {
       && !contentChanged
       && settingsUnchanged
     ) {
+      // A matching cache entry can still be waiting on its durable write.
       if (setActive) this.setActiveFile(filename);
-      return; // No change, skip save
+      await this.pendingWrites.get(existingDocument);
+      return;
     }
 
     const storedDocument: StoredInkDocument = {
@@ -369,7 +369,7 @@ export class FileOperations {
     const previous = existingDocument;
     this.cache.set(filename, storedDocument);
     if (setActive) this.setActiveFile(filename);
-    await this.enqueue(async () => {
+    const write = this.enqueue(async () => {
       const backend = this.requireBackend();
       if (previous && contentChanged) {
         await this.createSnapshot(backend, filename, previous.content, previous.lastModified);
@@ -391,6 +391,12 @@ export class FileOperations {
       }
       throw error;
     });
+    this.pendingWrites.set(storedDocument, write);
+    try {
+      await write;
+    } finally {
+      this.pendingWrites.delete(storedDocument);
+    }
     this.broadcast(filename);
     this.notify();
   }
@@ -399,6 +405,12 @@ export class FileOperations {
     this.assertReady();
     const storedDocument = this.cache.get(filename);
     return storedDocument ? { ...storedDocument } : null;
+  }
+
+  static hasPersistedContent(filename: string, content: string): boolean {
+    this.assertReady();
+    const stored = this.cache.get(filename);
+    return stored?.content === content && !this.pendingWrites.has(stored);
   }
 
   static fileExists(filename: string): boolean {
@@ -475,9 +487,11 @@ export class FileOperations {
     filename: string,
     source: string,
     settings?: StoredStorySettings,
+    previousStorageKey?: string | null,
   ): void {
     const recoveryDraft: RecoveryDraft = {
       name: filename,
+      ...(previousStorageKey && previousStorageKey !== filename ? { previousStorageKey } : {}),
       content: source,
       settings,
       lastModified: Date.now(),
@@ -554,8 +568,8 @@ export class FileOperations {
   }
 
   /** Like {@link deleteFile}, but resolves only once the delete is durable. */
-  static async deleteFileDurably(fileName: string): Promise<boolean> {
-    const pending = this.startDelete(fileName);
+  static async deleteFileDurably(fileName: string, { clearDraft = true } = {}): Promise<boolean> {
+    const pending = this.startDelete(fileName, clearDraft);
     if (!pending) return false;
     try {
       await pending;
@@ -565,7 +579,7 @@ export class FileOperations {
     }
   }
 
-  private static startDelete(fileName: string): Promise<void> | null {
+  private static startDelete(fileName: string, clearDraft = true): Promise<void> | null {
     this.assertReady();
     const previous = this.cache.get(fileName);
     if (!previous) {
@@ -587,7 +601,7 @@ export class FileOperations {
       }
     }
 
-    this.clearRecoveryDraft(fileName);
+    if (clearDraft) this.clearRecoveryDraft(fileName);
     this.notify();
 
     const pending = this.enqueue(async () => {
@@ -646,7 +660,12 @@ export class FileOperations {
   ): Promise<boolean> {
     const fileData = this.loadFile(oldName);
     if (!fileData) return false;
-    if (oldName === newName) return true;
+    if (oldName === newName) {
+      if (options.content !== undefined || options.settings !== undefined) {
+        await this.writeFile(newName, options.content ?? fileData.content, options.settings, { setActive: false });
+      }
+      return true;
+    }
     const destinationAlreadyExisted = this.fileExists(newName);
     const sourceWasActive = this.getActiveFileName() === oldName;
     const content = options.content ?? fileData.content;
