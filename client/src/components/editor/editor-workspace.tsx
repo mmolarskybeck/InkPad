@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { AlertCircle, AlertTriangle, ArrowLeft, ChevronDown, Columns2, List, Plus, Redo2, RotateCcw, ScrollText, Search, Undo2, X } from "lucide-react";
@@ -19,7 +19,7 @@ import type {
   CodeMirrorEditorInsertOptions,
 } from "@/components/editor/codemirror-editor";
 import type { AnalyticsMobileTab, PanelLayout } from "@/lib/analytics";
-import { useMobileKeyboardInset } from "@/hooks/use-mobile-keyboard-inset";
+import type { MobileKeyboardViewport } from "@/hooks/use-mobile-keyboard-viewport";
 import { useElementWidth } from "@/hooks/use-element-width";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
@@ -120,6 +120,7 @@ function clampDesktopBottomPanelHeight(height: number, containerHeight: number) 
 
 interface EditorWorkspaceProps {
   isMobile: boolean;
+  mobileKeyboardViewport: MobileKeyboardViewport | null;
   mobileTab: MobileTab;
   setMobileTab: Dispatch<SetStateAction<MobileTab>>;
   mobileDrawer: MobileDrawer;
@@ -169,6 +170,7 @@ interface EditorWorkspaceProps {
 
 export function EditorWorkspace({
   isMobile,
+  mobileKeyboardViewport,
   mobileTab,
   setMobileTab,
   mobileDrawer,
@@ -721,23 +723,24 @@ export function EditorWorkspace({
       : "Review compiler errors and warnings.";
   const isMobileSearchMode = isMobile && mobileTab === "code" && editorControlState.isFindVisible;
 
-  // The phone `<main>` shrinks to the visible viewport above the keyboard (see
-  // editor.tsx), which already lifts this workspace's toolbar rows into view.
-  // The drawer is portalled outside `<main>` though, so it still needs an
-  // explicit offset to sit above the keyboard.
-  const mobileKeyboardInset = useMobileKeyboardInset(isMobile, () => editorRef.current?.layout());
   // While typing, chrome collapses to a single accessory row: tabs and the
   // Problems/Variables bar hide, and undo/redo/find fold into the insert bar.
-  const isMobileKeyboardOpen = isMobile && mobileKeyboardInset > 0;
+  const isMobileKeyboardOpen = mobileKeyboardViewport !== null;
+  const mobileViewportHeight = mobileKeyboardViewport?.height;
 
-  // The drawer sizes to its content and is capped at 72vh; with the keyboard
-  // up the cap also has to leave room above the keyboard.
-  const mobileDrawerStyle: CSSProperties | undefined = mobileKeyboardInset > 0
+  // The drawer is portalled outside the workspace and needs its own offset.
+  const mobileDrawerStyle: CSSProperties | undefined = mobileKeyboardViewport
     ? {
-        bottom: mobileKeyboardInset,
-        maxHeight: `min(72vh, calc(100dvh - ${mobileKeyboardInset}px - 1rem))`,
+        bottom: mobileKeyboardViewport.bottomInset,
+        maxHeight: `min(72vh, calc(${mobileKeyboardViewport.height}px - 1rem))`,
       }
     : undefined;
+
+  useLayoutEffect(() => {
+    if (isMobile && mobileTab === "code") {
+      editorRef.current?.layout({ revealCursor: isMobileKeyboardOpen });
+    }
+  }, [editorRef, isMobile, isMobileKeyboardOpen, mobileTab, mobileViewportHeight]);
 
   // Trigger editor layout whenever the code tab becomes visible (mobile or desktop focus mode).
   useEffect(() => {

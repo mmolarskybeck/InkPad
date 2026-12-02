@@ -131,7 +131,7 @@ export interface CodeMirrorEditorHandle {
   flushChanges: () => void;
   focus: () => void;
   blur: () => void;
-  layout: () => void;
+  layout: (options?: { revealCursor?: boolean }) => void;
   replaceDocument: (value: string, options: ReplaceDocumentOptions) => void;
   replaceRange: (from: number, to: number, insert: string, userEvent?: string) => void;
   insertText: (text: string) => void;
@@ -874,12 +874,16 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     flushChanges: emitChangeNow,
     focus: focusEditor,
     blur: () => viewRef.current?.contentDOM.blur(),
-    layout: () => {
+    layout: ({ revealCursor } = {}) => {
       const view = viewRef.current;
       if (!view) return;
 
       reconcileSearchPanelDom(view);
-      view.requestMeasure();
+      if (revealCursor && view.hasFocus) {
+        view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) });
+      } else {
+        view.requestMeasure();
+      }
       updateControlState(view);
     },
     replaceDocument,

@@ -47,7 +47,7 @@ import { useSaveErrorToast } from "@/hooks/use-save-error-toast";
 import { toast } from "sonner";
 import { lazyDialog } from "@/components/editor/dialog-load-error";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useMobileKeyboardInset } from "@/hooks/use-mobile-keyboard-inset";
+import { useMobileKeyboardViewport } from "@/hooks/use-mobile-keyboard-viewport";
 import { usePreferences } from "@/components/preferences-provider";
 import { useSnippetLibrary } from "@/features/snippets/snippet-library-provider";
 import type { InkSnippet } from "@/features/snippets/ink-snippets";
@@ -530,7 +530,7 @@ export default function Editor() {
   const desktopBottomPanelRef = useRef<DesktopBottomPanelHandle>(null);
   const previousProjectIdRef = useRef(currentProject.id);
   const isMobile = useIsMobile();
-  const mobileKeyboardInset = useMobileKeyboardInset(isMobile);
+  const mobileKeyboardViewport = useMobileKeyboardViewport(isMobile);
 
   useEffect(() => {
     if (
@@ -2112,7 +2112,12 @@ export default function Editor() {
   return (
     <main
       className="flex h-dvh flex-col bg-editor-bg text-text-primary"
-      style={mobileKeyboardInset > 0 ? { height: `calc(100dvh - ${mobileKeyboardInset}px)` } : undefined}
+      style={mobileKeyboardViewport ? {
+        // `dvh` and `innerHeight` can describe different viewports in iOS browsers.
+        height: mobileKeyboardViewport.height,
+        position: "relative",
+        top: mobileKeyboardViewport.offsetTop,
+      } : undefined}
     >
       {IS_LEGACY_SHADOWBOX_HOST && (
         <LegacyDomainBanner onBackUp={() => setIsMigrationDialogOpen(true)} />
@@ -2441,6 +2446,7 @@ export default function Editor() {
       
       <EditorWorkspace
         isMobile={isMobile}
+        mobileKeyboardViewport={mobileKeyboardViewport}
         mobileTab={mobileTab}
         setMobileTab={setMobileTab}
         mobileDrawer={mobileDrawer}
