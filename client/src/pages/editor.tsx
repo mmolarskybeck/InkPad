@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useInkStory } from "@/hooks/use-ink-story";
 import { useAutosave } from "@/hooks/use-autosave";
+import { describeSaveError, shouldOpenFirstEditSaveDetails } from "@/lib/save-feedback";
 import { useEditorSourceBuffer } from "@/hooks/use-editor-source-buffer";
 import { useEditorDocumentActions } from "@/hooks/use-editor-document-actions";
 import { useSaveErrorToast } from "@/hooks/use-save-error-toast";
@@ -433,6 +434,10 @@ export default function Editor() {
 
   const [storageAvailable] = useState(() => FileOperations.checkAvailability().available);
   const [storageWarningDismissed, setStorageWarningDismissed] = useState(false);
+  const [openStorageDetailsSignal, setOpenStorageDetailsSignal] = useState(0);
+  const [saveErrorDetails, setSaveErrorDetails] = useState<{ filename: string; projectId: string; message: string } | null>(null);
+  const meaningfulEditProjectIdRef = useRef<string | null>(null);
+  const latestSaveSnapshotRef = useRef<{ filename: string; content: string; projectId: string } | null>(null);
 
   const [currentDocument, setCurrentDocument] = useState<InkDocument>(startupStateRef.current.document);
   const [currentProject, setCurrentProject] = useState<InkProject>(startupStateRef.current.project);
@@ -631,6 +636,26 @@ export default function Editor() {
     () => JSON.stringify(currentProjectForSave, null, 2),
     [currentProjectForSave],
   );
+  const initialSavedSnapshotRef = useRef<{ fileName: string; content: string; lastSavedAt?: number } | null | undefined>(undefined);
+  if (initialSavedSnapshotRef.current === undefined) {
+    let initialSavedSnapshot: { fileName: string; content: string; lastSavedAt?: number } | null = null;
+    if (storageAvailable && startupStateRef.current?.recoveredAt === null) {
+      try {
+        const stored = FileOperations.loadFile(localSaveFileName);
+        if (stored?.content === localSaveContent) {
+          initialSavedSnapshot = {
+            fileName: stored.name,
+            content: stored.content,
+            lastSavedAt: stored.lastSavedAt ?? stored.lastModified,
+          };
+        }
+      } catch {
+        // If the stored snapshot cannot be confirmed, autosave performs its normal initial write.
+      }
+    }
+    initialSavedSnapshotRef.current = initialSavedSnapshot;
+  }
+  latestSaveSnapshotRef.current = { filename: localSaveFileName, content: localSaveContent, projectId: currentProjectForSave.id };
   const getCurrentSaveFileForAction = useCallback(() => {
     const activeSource = getCurrentSource();
     const projectForAction = withProjectFileSource(currentProject, activeFileId, activeSource);
@@ -665,7 +690,39 @@ export default function Editor() {
     },
   ) => {
     const previousKey = lastStorageKeyRef.current;
-    await FileOperations.saveFile(filename, content, settings);
+    let savedProjectId = latestSaveSnapshotRef.current?.projectId ?? "";
+    try {
+      const parsedProject = JSON.parse(content) as { id?: unknown };
+      if (typeof parsedProject.id === "string") savedProjectId = parsedProject.id;
+    } catch {
+      // Non-project serialized content falls back to the current project identity.
+    }
+    try {
+      await FileOperations.saveFile(filename, content, settings);
+    } catch (error) {
+      setSaveErrorDetails({ filename, projectId: savedProjectId, message: describeSaveError(error) });
+      throw error;
+    }
+    setSaveErrorDetails((current) => current?.filename === filename && current.projectId === savedProjectId ? null : current);
+    const latestSaveSnapshot = latestSaveSnapshotRef.current;
+    try {
+      const storagePromptKey = "inkpad/first-edit-saved-details-seen";
+      const alreadySeen = Boolean(window.localStorage.getItem(storagePromptKey));
+      if (latestSaveSnapshot && shouldOpenFirstEditSaveDetails({
+        editedProjectId: meaningfulEditProjectIdRef.current,
+        latestProjectId: latestSaveSnapshot.projectId,
+        latestFileName: latestSaveSnapshot.filename,
+        latestContent: latestSaveSnapshot.content,
+        savedFileName: filename,
+        savedContent: content,
+        alreadySeen,
+      })) {
+        window.localStorage.setItem(storagePromptKey, "1");
+        setOpenStorageDetailsSignal((signal) => signal + 1);
+      }
+    } catch {
+      // Storage prompts are optional when browser storage is unavailable.
+    }
     let retiredPreviousKey = true;
     if (previousKey && previousKey !== filename && FileOperations.fileExists(previousKey)) {
       retiredPreviousKey = await FileOperations.deleteFileDurably(previousKey);
@@ -694,6 +751,7 @@ export default function Editor() {
     fileName: localSaveFileName,
     content: localSaveContent,
     enabled: storageAvailable,
+    initialSavedSnapshot: initialSavedSnapshotRef.current ?? undefined,
     onSave: async (filename, source) => {
       await persistSaveContent(filename, source, {
         title: currentDocument.title,
@@ -945,6 +1003,8 @@ export default function Editor() {
   }, []); // Only run on initial load
 
   const handleSourceChange = useCallback((newSource: string) => {
+    if (newSource === currentDocument.source) return;
+    meaningfulEditProjectIdRef.current = currentProject.id;
     const nextProject = withProjectFileSource(currentProject, activeFileId, newSource);
     setCurrentProject(nextProject);
     scheduleRecoveryDraft(currentDocument.filename, newSource, {
@@ -959,6 +1019,8 @@ export default function Editor() {
   }, [
     activeFileId,
     compileLive,
+    currentDocument.source,
+    currentProject.id,
     currentDocument.author,
     currentDocument.filename,
     currentDocument.htmlExport,
@@ -1980,6 +2042,10 @@ export default function Editor() {
         hasMultipleFiles={hasMultipleProjectFiles}
         onNavigateToKnot={handleNavigateToKnot}
         saveState={autosave.saveState}
+        openStorageDetailsSignal={openStorageDetailsSignal}
+        saveErrorMessage={saveErrorDetails?.filename === localSaveFileName && saveErrorDetails.projectId === currentProjectForSave.id
+          ? saveErrorDetails.message
+          : undefined}
       />
 
       <Suspense fallback={null}>

@@ -74,6 +74,45 @@ describe("useAutosave", () => {
     expect(result.current.saveState).toBe("saved");
   });
 
+  it("starts saved for an exact persisted startup snapshot and autosaves later edits", async () => {
+    vi.useFakeTimers();
+    disableBroadcastChannel();
+    const onSave = vi.fn(async () => {});
+    const { result, rerender } = renderHook(({ content }) => useAutosave({
+      fileName: "story.ink",
+      content,
+      debounceMs: 10,
+      onSave,
+      initialSavedSnapshot: { fileName: "story.ink", content: "Stored", lastSavedAt: 1234 },
+    }), { initialProps: { content: "Stored" } });
+    expect(result.current.saveState).toBe("saved");
+    expect(result.current.lastSavedAt).toBe(1234);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(onSave).not.toHaveBeenCalled();
+
+    rerender({ content: "Edited" });
+    expect(result.current.saveState).toBe("dirty");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(onSave).toHaveBeenCalledWith("story.ink", "Edited");
+    expect(result.current.saveState).toBe("saved");
+  });
+
+  it("does not trust an initial saved snapshot that does not match current content", async () => {
+    vi.useFakeTimers();
+    disableBroadcastChannel();
+    const onSave = vi.fn(async () => {});
+    const { result } = renderHook(() => useAutosave({
+      fileName: "story.ink",
+      content: "Current",
+      debounceMs: 10,
+      onSave,
+      initialSavedSnapshot: { fileName: "story.ink", content: "Older" },
+    }));
+    expect(result.current.saveState).toBe("dirty");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(onSave).toHaveBeenCalledWith("story.ink", "Current");
+  });
+
   it("reports a failed initial write and confirms persistence only after retry", async () => {
     vi.useFakeTimers();
     disableBroadcastChannel();

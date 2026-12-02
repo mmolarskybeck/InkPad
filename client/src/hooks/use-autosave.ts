@@ -12,6 +12,7 @@ export interface AutosaveOptions {
   fileName: string;
   content: string;
   onSave: (fileName: string, content: string) => Promise<void>;
+  initialSavedSnapshot?: { fileName: string; content: string; lastSavedAt?: number };
   debounceMs?: number;
   checkpointMs?: number;
   enabled?: boolean;
@@ -30,21 +31,23 @@ export function useAutosave(options: AutosaveOptions): AutosaveStatus {
     fileName,
     content,
     onSave,
+    initialSavedSnapshot,
     debounceMs = 1500,
     checkpointMs = 300000, // 5 minutes
     enabled = true,
   } = options;
 
-  // There is no persisted baseline until a write (or an explicit markSaved)
-  // confirms one. This matters for samples/imports/recovery content on mount.
-  const [saveState, setSaveState] = useState<SaveState>(enabled ? "dirty" : "disabled");
-  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  // Only an exact, already-persisted startup snapshot suppresses the initial
+  // write. Samples, recovery drafts, and content mismatches still save normally.
+  const hasInitialSavedSnapshot = initialSavedSnapshot?.fileName === fileName && initialSavedSnapshot.content === content;
+  const [saveState, setSaveState] = useState<SaveState>(!enabled ? "disabled" : hasInitialSavedSnapshot ? "saved" : "dirty");
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(hasInitialSavedSnapshot ? initialSavedSnapshot.lastSavedAt ?? null : null);
   const [isLeader, setIsLeader] = useState(
     () => typeof BroadcastChannel === "undefined"
   );
   
   // Refs for tracking state
-  const savedContentByFileRef = useRef(new Map<string, string>());
+  const savedContentByFileRef = useRef(new Map<string, string>(hasInitialSavedSnapshot ? [[fileName, content]] : []));
   const desiredRef = useRef({ fileName, content });
   desiredRef.current = { fileName, content };
   const inFlightRef = useRef<Promise<boolean> | null>(null);

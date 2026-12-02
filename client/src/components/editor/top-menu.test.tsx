@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
@@ -39,8 +39,8 @@ function makeProps(saveState: NonNullable<Props["saveState"]>): Props {
 describe("TopMenu save status", () => {
   it.each([
     ["saved", "Saved", "Autosaved in this browser"],
-    ["saving", "", "Saving changes"],
-    ["dirty", "", "Saving changes"],
+    ["saving", "Saving…", "Saving changes"],
+    ["dirty", "Saving…", "Saving changes"],
     ["error", "Save failed", "Save failed"],
     ["disabled", "Autosave off", "Autosave disabled"],
   ] as const)("shows the %s state and announces it to assistive technology", (saveState, visibleLabel, announcement) => {
@@ -58,16 +58,46 @@ describe("TopMenu save status", () => {
     render(<TooltipProvider><TopMenu {...makeProps("saved")} /></TooltipProvider>);
 
     await user.click(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }));
-    expect(screen.getByRole("heading", { name: "Save & backup" })).toBeInTheDocument();
-    expect(screen.getByText(/InkPad saves your projects locally in this browser profile/)).toBeInTheDocument();
-    expect(screen.getByText(/Clearing site data can remove them/)).toBeInTheDocument();
-    expect(screen.getByText("Download your .ink file to back up this story and open it in any Ink editor.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back up this story" })).toBeEnabled();
+    expect(screen.getByRole("heading", { name: "Saved in this browser" })).toBeInTheDocument();
+    expect(screen.getByText("Your work is saved automatically in this browser, without an account or cloud storage.")).toBeInTheDocument();
+    expect(screen.getByText("Keep a separate backup by exporting your story. Clearing browser data may remove saved projects.")).toBeInTheDocument();
+    expect(screen.getByText("Export an .ink file to keep a separate copy of this story.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export story backup" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Manage projects" })).toBeEnabled();
   });
 
-  it("keeps queued and active saving announcements identical while hiding animated dots", () => {
+  it("describes pending and disabled saves without claiming the work is saved", async () => {
+    const user = userEvent.setup();
+    const props = makeProps("dirty");
+    render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
+    await user.click(screen.getByRole("button", { name: "Saving changes. Storage and export details" }));
+    expect(screen.getByRole("heading", { name: "Saving changes" })).toBeInTheDocument();
+    expect(screen.getByText("Your latest changes are waiting to be saved in this browser.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your work is saved automatically/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close save and backup details" }));
+
+    const disabledProps = makeProps("disabled");
+    const view = render(<TooltipProvider><TopMenu {...disabledProps} /></TooltipProvider>);
+    await user.click(screen.getByRole("button", { name: "Autosave disabled. Storage and export details" }));
+    expect(screen.getByRole("heading", { name: "Autosave unavailable" })).toBeInTheDocument();
+    expect(screen.getByText("Autosave is unavailable in this browser. Export a backup to keep a separate copy.")).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it("shows the captured save failure reason and backup recovery action", async () => {
+    const user = userEvent.setup();
+    const props = { ...makeProps("saved"), saveErrorMessage: "Browser storage is full. Free up space and try saving again." };
+    render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
+    await user.click(screen.getByRole("button", { name: "Save failed. Storage and export details" }));
+    expect(screen.getByRole("heading", { name: "Couldn’t save changes" })).toBeInTheDocument();
+    expect(screen.getByText(/Your latest changes weren’t saved in this browser\. Browser storage is full/)).toBeInTheDocument();
+    expect(screen.getByText("Export a backup just in case. Clearing browser data may remove saved projects.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export story backup" })).toBeEnabled();
+  });
+
+  it("shows saving text while the loader spins through the debounce", () => {
     const originalMatchMedia = window.matchMedia;
+    vi.useFakeTimers();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: (query: string) => ({
@@ -87,14 +117,17 @@ describe("TopMenu save status", () => {
       const view = render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
       const status = screen.getByRole("status");
       const button = screen.getByRole("button", { name: "Saving changes. Storage and export details" });
-      const dots = button.querySelector(".save-status-ellipsis");
+      const spinner = button.querySelector(".save-status-spinner");
       expect(status).toHaveTextContent("Saving changes");
-      expect(button).toHaveTextContent("Saving");
-      expect(dots).toHaveAttribute("aria-hidden", "true");
+      expect(button).toHaveTextContent("Saving…");
+      expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+      expect(spinner).toBeInTheDocument();
 
       view.rerender(<TooltipProvider><TopMenu {...makeProps("saving")} /></TooltipProvider>);
       expect(screen.getByRole("status")).toHaveTextContent("Saving changes");
-      expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).toHaveTextContent("Saving");
+      expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).toHaveTextContent("Saving…");
+      expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" }).querySelector(".save-status-spinner")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).toHaveTextContent("Saving…");
       view.unmount();
     } finally {
       if (originalMatchMedia) {
@@ -102,7 +135,21 @@ describe("TopMenu save status", () => {
       } else {
         Reflect.deleteProperty(window, "matchMedia");
       }
+      vi.useRealTimers();
     }
+  });
+
+  it("auto-opens storage details without taking editor focus and closes on Escape", () => {
+    const props = { ...makeProps("saved"), openStorageDetailsSignal: 1 };
+    const view = render(<TooltipProvider><input aria-label="Editor" /><TopMenu {...props} openStorageDetailsSignal={0} /></TooltipProvider>);
+    const editor = screen.getByRole("textbox", { name: "Editor" });
+    editor.focus();
+    view.rerender(<TooltipProvider><input aria-label="Editor" /><TopMenu {...props} /></TooltipProvider>);
+    expect(editor).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Saved in this browser" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close save and backup details" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("heading", { name: "Saved in this browser" })).not.toBeInTheDocument();
   });
 
   it("exports a project backup for a multi-file story and closes the panel first", async () => {
@@ -113,11 +160,11 @@ describe("TopMenu save status", () => {
     render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
 
     await user.click(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }));
-    expect(screen.getByText("Download your .inkpad file to back up this project and reopen it in InkPad anytime.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back up this project" }));
+    expect(screen.getByText("Export an .inkpad file to keep a separate copy of this project.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Export project backup" }));
     await waitFor(() => expect(props.onExportProject).toHaveBeenCalledOnce());
     expect(props.onExportInk).not.toHaveBeenCalled();
-    expect(screen.queryByRole("heading", { name: "Save & backup" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Saved in this browser" })).not.toBeInTheDocument();
   });
 
   it("backs up a single-file story as Ink even when project export exists", async () => {
@@ -127,8 +174,8 @@ describe("TopMenu save status", () => {
     render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
 
     await user.click(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }));
-    expect(screen.getByText("Download your .ink file to back up this story and open it in any Ink editor.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back up this story" }));
+    expect(screen.getByText("Export an .ink file to keep a separate copy of this story.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Export story backup" }));
     await waitFor(() => expect(props.onExportInk).toHaveBeenCalledOnce());
     expect(props.onExportProject).not.toHaveBeenCalled();
   });
@@ -139,8 +186,8 @@ describe("TopMenu save status", () => {
     render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
 
     await user.click(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }));
-    expect(screen.getByText("Download your .ink file to back up this story and open it in any Ink editor.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back up this story" }));
+    expect(screen.getByText("Export an .ink file to keep a separate copy of this story.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Export story backup" }));
     await waitFor(() => expect(props.onExportInk).toHaveBeenCalledOnce());
   });
 
@@ -152,7 +199,7 @@ describe("TopMenu save status", () => {
     await user.click(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }));
     await user.click(screen.getByRole("button", { name: "Manage projects" }));
     await waitFor(() => expect(props.onManageSaves).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("heading", { name: "Save & backup" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Saved in this browser" })).not.toBeInTheDocument();
   });
 
   it("hands focus to project management so Escape closes it on the first press", async () => {
@@ -206,6 +253,15 @@ describe("TopMenu save status", () => {
     act(() => vi.advanceTimersByTime(1));
     expect(button).not.toHaveTextContent("Saved");
     expect(button.querySelector("svg")).toBeInTheDocument();
+    expect(button.querySelector(".save-status-check-path")).not.toHaveClass("is-animating");
+  });
+
+  it("animates the check only after a save completes", () => {
+    const props = makeProps("saving");
+    const { rerender } = render(<TooltipProvider><TopMenu {...props} /></TooltipProvider>);
+    expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" }).querySelector(".save-status-spinner")).toBeInTheDocument();
+    rerender(<TooltipProvider><TopMenu {...makeProps("saved")} /></TooltipProvider>);
+    expect(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" }).querySelector(".save-status-check-path")).toHaveClass("is-animating");
   });
 
   it("restarts confirmation after a new save and does not hide failure states", () => {
@@ -216,9 +272,9 @@ describe("TopMenu save status", () => {
     expect(screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" })).not.toHaveTextContent("Saved");
 
     rerender(<TooltipProvider><TopMenu {...makeProps("saving")} /></TooltipProvider>);
-    expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).not.toHaveTextContent("Saving");
+    expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).toHaveTextContent("Saving…");
     act(() => vi.advanceTimersByTime(10_000));
-    expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).not.toHaveTextContent("Saving");
+    expect(screen.getByRole("button", { name: "Saving changes. Storage and export details" })).toHaveTextContent("Saving…");
 
     rerender(<TooltipProvider><TopMenu {...makeProps("saved")} /></TooltipProvider>);
     const savedButton = screen.getByRole("button", { name: "Autosaved in this browser. Storage and export details" });
