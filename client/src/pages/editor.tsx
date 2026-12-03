@@ -6,6 +6,7 @@ import type {
   CodeMirrorEditorControlState,
   CodeMirrorEditorInsertOptions,
   CodeMirrorEditorProps,
+  EditorQuickFixRequest,
 } from "@/components/editor/codemirror-editor";
 import { StoryPreview } from "@/components/editor/story-preview";
 import { ErrorPanel } from "@/components/editor/error-panel";
@@ -88,7 +89,12 @@ import {
 } from "@/lib/analytics";
 import { buildSymbolTable } from "@/inkLanguage/buildSymbolTable";
 import type { InkSymbol } from "@/inkLanguage/inkSymbols";
-import { adaptCompilerDiagnostic } from "@/inkLanguage/diagnosticAdapter";
+import {
+  adaptCompilerDiagnostic,
+  LOOSE_END_CODE,
+  UNRESOLVED_DIVERT_CODE,
+} from "@/inkLanguage/diagnosticAdapter";
+import { getAddLooseEndDivertEdit, getUnresolvedDivertFixes, type InkQuickFix } from "@/inkLanguage/quickFixes";
 import { getMissingStartDiagnostic } from "@/inkLanguage/inkDiagnostics";
 import type { EditorDiagnostic } from "@/types/editor-diagnostic";
 import { getEditorDiagnosticLine } from "@/types/editor-diagnostic";
@@ -403,6 +409,10 @@ export default function Editor() {
   // file is merely renamed — a rename keeps the same buffer.
   const [editorBufferKey, setEditorBufferKey] = useState(0);
   const editorDocumentId = `${currentProject.id}:${editorBufferKey}`;
+  const [quickFixRequest, setQuickFixRequest] = useState<EditorQuickFixRequest | null>(null);
+  const clearQuickFixRequest = useCallback((request: EditorQuickFixRequest) => {
+    setQuickFixRequest((pending) => pending === request ? null : pending);
+  }, []);
   const [editingLine, setEditingLine] = useState<{ documentId: string; fileId: string; line: number } | null>(null);
   const handleEditingLineChange = useCallback((line: number | null) => {
     setEditingLine((previous) => {
@@ -522,6 +532,7 @@ export default function Editor() {
   const {
     runtimeState,
     errors,
+    compiledInput,
     variables,
     variablesStale,
     isRunning,
@@ -904,7 +915,11 @@ export default function Editor() {
     }
   }, [exportProjectArchive, handleExportError]);
 
-  const switchToProjectFile = useCallback((fileId: string, options?: { line?: number; focusEditor?: boolean }) => {
+  const switchToProjectFile = useCallback((fileId: string, options?: {
+    line?: number;
+    focusEditor?: boolean;
+    quickFix?: Pick<EditorQuickFixRequest, "source" | "edit">;
+  }) => {
     if (!Object.prototype.hasOwnProperty.call(currentProject.files, fileId)) return;
 
     if (fileId !== activeFileId) {
@@ -912,6 +927,12 @@ export default function Editor() {
       setActiveFileId(fileId);
       setEditorBufferKey((key) => key + 1);
     }
+    setQuickFixRequest(options?.quickFix ? {
+      ...options.quickFix,
+      projectId: currentProject.id,
+      fileId,
+      selectBeforeEdit: fileId !== activeFileId,
+    } : null);
     setMobileDrawer(null);
     setMobileTab("code");
     if (!isMobile && focusedPanel !== null) {
@@ -926,6 +947,7 @@ export default function Editor() {
   }, [
     activeFileId,
     currentProject.files,
+    currentProject.id,
     getLiveProject,
     focusedPanel,
     isMobile,
@@ -975,7 +997,7 @@ export default function Editor() {
       // The phone drawer already leads with the diagnostic. Tapping its row
       // dismisses it and takes the user to the source.
       if (!isMobile && editorContext.activeFileId === activeFileId) {
-        const firstError = result.errors.find((error) => error.type === "error");
+        const firstError = result.errors.find((error) => error.type === "error" && !error.locationUnknown);
         if (firstError) {
           editorContext.goToCompileError(firstError);
         }
@@ -1421,16 +1443,66 @@ export default function Editor() {
   const editorDiagnostics = useMemo(() => {
     if (editingLine?.documentId !== editorDocumentId || editingLine.fileId !== activeFileId) return allEditorDiagnostics;
     return allEditorDiagnostics.filter((diagnostic) =>
-      diagnostic.fileId !== editingLine.fileId || getEditorDiagnosticLine(diagnostic) !== editingLine.line,
+      (diagnostic.source === "inkjs" && diagnostic.locationUnknown)
+      || diagnostic.fileId !== editingLine.fileId
+      || getEditorDiagnosticLine(diagnostic) !== editingLine.line,
     );
   }, [activeFileId, allEditorDiagnostics, editingLine, editorDocumentId]);
+  const problemsMatchCurrentSource = useMemo(() => (
+    compiledInput?.entryFile === currentProject.entryFile
+    && Object.keys(compiledInput.files).length === Object.keys(currentProject.files).length
+    && Object.entries(currentProject.files).every(([fileId, file]) => compiledInput.files[fileId] === file.content)
+  ), [compiledInput, currentProject]);
+
+  const getProblemHelp = (diagnostic: EditorDiagnostic) => {
+    if (diagnostic.source !== "inkjs" || diagnostic.hint) return undefined;
+
+    const { code, targetName, fileId, line } = diagnostic;
+    const divertTarget = code === UNRESOLVED_DIVERT_CODE ? targetName : undefined;
+    if (!divertTarget && code !== LOOSE_END_CODE) return undefined;
+
+    const hint = divertTarget
+      ? "Check the destination’s spelling or define the missing knot or stitch."
+      : "Continue with a choice or divert, or use -> DONE to stop this flow.";
+    if (!problemsMatchCurrentSource) return { hint };
+
+    const source = getProjectFileSource(currentProject, fileId).replace(/\r\n?/g, "\n");
+    let fix: InkQuickFix | undefined;
+    if (divertTarget) {
+      const fixes = getUnresolvedDivertFixes(source, line, divertTarget, projectSymbols, fileId);
+      fix = fixes.find(({ kind }) => kind === "replace-target") ?? fixes[0];
+    } else {
+      const edit = getAddLooseEndDivertEdit(source, line, "DONE");
+      if (edit) fix = { label: "Add -> DONE", edit };
+    }
+
+    if (!fix) return { hint };
+
+    const { label, edit } = fix;
+    return {
+      hint,
+      action: {
+        label,
+        apply: () => {
+          // The editor can have live input that has yet to reach React state.
+          const activeDocument = activeSource.replace(/\r\n?/g, "\n");
+          const liveSource = getCurrentSource();
+          if (liveSource !== activeDocument && liveSource !== activeSource) return;
+          switchToProjectFile(fileId, { quickFix: { source, edit } });
+        },
+      },
+    };
+  };
+
   const hasDeferredDiagnostics = editorDiagnostics.length < allEditorDiagnostics.length;
   const compilerDiagnostics = editorDiagnostics.filter(e => e.source === "inkjs");
   const compileErrors = compilerDiagnostics.filter(e => e.type === "error");
   const errorCount = compileErrors.length;
   const warningCount = compilerDiagnostics.filter(e => e.type === "warning").length;
+  const locatedErrors = compileErrors.filter((error) => !error.locationUnknown);
+  const locatedErrorCount = locatedErrors.length;
   const selectedErrorIndex = selectedCompileError?.projectId === currentProject.id
-    ? compileErrors.findIndex((error) => (
+    ? locatedErrors.findIndex((error) => (
       (error.fileId ?? currentProject.entryFile) === selectedCompileError.fileId
       && error.line === selectedCompileError.line
       && error.message === selectedCompileError.message
@@ -1438,9 +1510,9 @@ export default function Editor() {
     : -1;
   const stepThroughErrors = (direction: 1 | -1) => {
     const nextIndex = selectedErrorIndex === -1
-      ? (direction === 1 ? 0 : errorCount - 1)
-      : (selectedErrorIndex + direction + errorCount) % errorCount;
-    goToCompileError(compileErrors[nextIndex], false);
+      ? (direction === 1 ? 0 : locatedErrorCount - 1)
+      : (selectedErrorIndex + direction + locatedErrorCount) % locatedErrorCount;
+    goToCompileError(locatedErrors[nextIndex], false);
   };
 
   const handleErrorPanelOpened = useCallback(() => {
@@ -1580,10 +1652,10 @@ export default function Editor() {
       </DropdownMenuItem>
     </DropdownMenuContent>
   );
-  const errorNavigation = errorCount > 1 ? (
+  const errorNavigation = locatedErrorCount > 1 ? (
     <div role="group" aria-label="Navigate compile errors" className="flex shrink-0 items-center gap-0.5">
       <span aria-live="polite" className="px-1.5 text-[0.75rem] tabular-nums text-text-emphasis">
-        {selectedErrorIndex === -1 ? `${errorCount} errors` : `Error ${selectedErrorIndex + 1} of ${errorCount}`}
+        {selectedErrorIndex === -1 ? `${locatedErrorCount} errors` : `Error ${selectedErrorIndex + 1} of ${locatedErrorCount}`}
       </span>
       {([
         { label: "Previous error", icon: ChevronUp, direction: -1 },
@@ -1640,6 +1712,8 @@ export default function Editor() {
             onEditingLineChange={handleEditingLineChange}
             onControlStateChange={setEditorControlState}
             errors={editorDiagnostics}
+            quickFixRequest={quickFixRequest?.projectId === currentProject.id ? quickFixRequest : null}
+            onQuickFixComplete={clearQuickFixRequest}
             symbols={projectSymbols}
             variables={projectVariables}
             onNavigateToSymbol={handleNavigateToSymbol}
@@ -1715,6 +1789,7 @@ export default function Editor() {
       pending={analysisPending}
       hasDeferredDiagnostics={hasDeferredDiagnostics}
       onErrorClick={handleErrorClick}
+      getProblemHelp={getProblemHelp}
     />
   );
 
@@ -1725,6 +1800,7 @@ export default function Editor() {
       pending={analysisPending}
       hasDeferredDiagnostics={hasDeferredDiagnostics}
       onErrorClick={handleErrorClick}
+      getProblemHelp={getProblemHelp}
       showHeader={false}
       showCompactStatus={false}
     />
@@ -1737,6 +1813,7 @@ export default function Editor() {
       pending={analysisPending}
       hasDeferredDiagnostics={hasDeferredDiagnostics}
       onErrorClick={handleErrorClick}
+      getProblemHelp={getProblemHelp}
       showHeader={false}
     />
   );

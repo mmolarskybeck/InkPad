@@ -130,6 +130,89 @@ describe("compileInkProject", () => {
     });
   });
 
+  it("locates a missing INCLUDE in a reachable file and ignores comment and detached-file matches", () => {
+    const response = compileFixture("main.ink", {
+      "main.ink": "// INCLUDE opening.ink\nINCLUDE chapters/one.ink\n-> END",
+      "chapters/one.ink": "/*\nINCLUDE opening.ink\n*/\nINCLUDE opening.ink // required",
+      "detached.ink": "INCLUDE opening.ink",
+    });
+
+    expect(response).toMatchObject({
+      type: "compile-error",
+      errors: [{
+        fileId: "chapters/one.ink",
+        line: 4,
+        message: "Cannot locate opening.ink. Are you trying a relative import ? This is not yet implemented.",
+        type: "error",
+        hint: { message: "Add opening.ink to this project or update the INCLUDE path." },
+      }],
+    });
+  });
+
+  it("omits the source location when reachable INCLUDE directives request the same missing file", () => {
+    const response = compileFixture("main.ink", {
+      "main.ink": "INCLUDE one.ink\nINCLUDE two.ink\n-> END",
+      "one.ink": "INCLUDE opening.ink",
+      "two.ink": "INCLUDE main.ink\nINCLUDE opening.ink",
+    });
+
+    expect(response).toEqual({
+      type: "compile-error",
+      requestId: "fixture-main.ink",
+      errors: [{
+        locationUnknown: true,
+        message: "Cannot locate opening.ink. Are you trying a relative import ? This is not yet implemented.",
+        type: "error",
+        hint: { message: "Add opening.ink to this project or update the INCLUDE path." },
+      }],
+    });
+  });
+
+  it("keeps the missing INCLUDE hint when source lookup finds no directive", () => {
+    // inkjs accepts this Unicode line separator in a path, but the lookup's
+    // single-line pattern skips the directive that leads to the nested file.
+    const chapter = "chapters\u2028one.ink";
+    const response = compileFixture("main.ink", {
+      "main.ink": `INCLUDE ${chapter}\n-> END`,
+      [chapter]: "INCLUDE opening.ink",
+    });
+
+    expect(response).toMatchObject({
+      type: "compile-error",
+      errors: [{
+        locationUnknown: true,
+        message: "Cannot locate opening.ink. Are you trying a relative import ? This is not yet implemented.",
+        hint: { message: "Add opening.ink to this project or update the INCLUDE path." },
+      }],
+    });
+  });
+
+  it.each([
+    ['"Hello, {not valid!}"', 1, `Expected some kind of logic, conditional or sequence within braces: { ... } but saw 'not valid!}"'`, "Check the expression or conditional inside the braces."],
+    ["{ not valid!:\n    Hello\n}", 1, "Expected some kind of logic, conditional or sequence within braces: { ... } but saw 'not valid!:'", "Check the expression or conditional inside the braces."],
+    ['VAR flag = true\n"Hello, {flag: world"', 2, "Expected closing brace '}' for inline logic but saw end of line", "Check where this brace block closes."],
+    ["Text {not valid!}", 1, "Expected some kind of logic, conditional or sequence within braces: { ... } but saw 'not valid!}'", "Check the expression or conditional inside the braces."],
+    ["Text { /* } */", 1, "Expected some kind of logic, conditional or sequence within braces: { ... } but saw end of line", "Check where this brace block closes."],
+    ["* {true [Go]", 1, "Expected closing '}' for choice condition but saw '[Go]'", "Check where this brace block closes."],
+    ["{ true:\n- One\n- Two", 4, "Expected closing brace '}' for inline logic but saw end of line", "Check where this brace block closes."],
+  ])("adds source-aware brace guidance for %j", (source, line, message, hint) => {
+    const response = compileFixture("main.ink", {
+      "main.ink": "INCLUDE chapter.ink\n-> END",
+      "chapter.ink": `${source}\n-> END`,
+    });
+
+    expect(response.type).toBe("compile-error");
+    if (response.type !== "compile-error") return;
+
+    expect(response.errors).toContainEqual({
+      fileId: "chapter.ink",
+      line,
+      message,
+      type: "error",
+      hint: { message: hint },
+    });
+  });
+
   it.each([
     ["inside", "Divert target not found: '-> inside'", "-> inside"],
     ["", "Empty diverts (->) are only valid on choices", "->"],
@@ -258,6 +341,11 @@ describe("compileInkProject", () => {
         {
           "errors": [
             {
+              "fileId": "include-missing-target.ink",
+              "hint": {
+                "message": "Add chapters/missing.ink to this project or update the INCLUDE path.",
+              },
+              "line": 1,
               "message": "Cannot locate chapters/missing.ink. Are you trying a relative import ? This is not yet implemented.",
               "type": "error",
             },

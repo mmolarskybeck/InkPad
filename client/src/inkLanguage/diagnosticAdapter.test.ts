@@ -129,14 +129,15 @@ describe("adaptCompilerDiagnostic", () => {
     });
   });
 
-  it("adds loose-end metadata", () => {
+  it.each(["warning", "error"] as const)("adds loose-end metadata to a compiler %s", (type) => {
     const diagnostic: InkCompilerError = {
       line: 1,
       message: "Apparent loose end exists where the flow runs out. Do you need a '-> DONE' statement, choice or divert?",
-      type: "error",
+      type,
     };
 
-    expect(adaptCompilerDiagnostic(diagnostic)).toMatchObject({
+    expect(adaptCompilerDiagnostic(diagnostic)).toEqual({
+      ...diagnostic,
       code: LOOSE_END_CODE,
     });
   });

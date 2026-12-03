@@ -9,8 +9,10 @@ import {
   getCreateMissingStitchEdit,
   getDeclareGlobalVariableEdit,
   getDeclareTempVariableEdit,
+  getDivertTargetRange,
   getFunctionCallArity,
   getMissingStartingDivertEdit,
+  getUnresolvedDivertFixes,
 } from "./quickFixes";
 
 describe("getMissingStartingDivertEdit", () => {
@@ -116,6 +118,42 @@ describe("getDeclareTempVariableEdit", () => {
   });
 });
 
+describe("unresolved divert fixes", () => {
+  it("locates a divert inside quoted prose and ignores commented or escaped copies", () => {
+    const source = '/* -> missing\n-> missing */ "Hello {flag: -> missing}" \\-> missing // -> missing';
+    const targetStart = source.indexOf('missing}"');
+    expect(getDivertTargetRange(source, 2, "missing")).toEqual({
+      from: targetStart,
+      to: targetStart + "missing".length,
+    });
+    expect(getUnresolvedDivertFixes(source, 2, "missing", [])).toMatchObject([
+      { kind: "create-knot", label: "Create knot missing" },
+    ]);
+  });
+
+  it("can create a knot for repeated diverts without replacing an ambiguous occurrence", () => {
+    const source = "{flag: -> strat | -> strat}\n=== start ===\n-> END";
+    const { symbols } = buildSymbolTable(source, "main.ink");
+    expect(getDivertTargetRange(source, 1, "strat")).toBeNull();
+    expect(getUnresolvedDivertFixes(source, 1, "strat", symbols, "main.ink")).toMatchObject([
+      { kind: "create-knot", label: "Create knot strat" },
+    ]);
+  });
+
+  it("can create a stitch for repeated qualified diverts", () => {
+    const source = "{flag: -> tavern.bartendr | -> tavern.bartendr}\n=== tavern ===\n= bartender\n-> END";
+    const { symbols } = buildSymbolTable(source, "main.ink");
+    expect(getUnresolvedDivertFixes(source, 1, "tavern.bartendr", symbols, "main.ink")).toMatchObject([
+      { kind: "create-stitch", label: "Create stitch bartendr in tavern" },
+    ]);
+  });
+
+  it("withholds creation when any occurrence supplies arguments", () => {
+    const source = "{flag: -> missing(1) | -> missing}";
+    expect(getUnresolvedDivertFixes(source, 1, "missing", [])).toEqual([]);
+  });
+});
+
 describe("getAddLooseEndDivertEdit", () => {
   it("appends a -> END divert at the end of the diagnostic line, preserving indentation", () => {
     expect(getAddLooseEndDivertEdit("=== start ===\n    Hello\n", 2, "END")).toEqual({
@@ -131,6 +169,12 @@ describe("getAddLooseEndDivertEdit", () => {
       to: 23,
       insert: "\n    -> DONE",
     });
+  });
+
+  it("withholds an insertion inside a quoted multiline conditional", () => {
+    const source = '=== start ===\n"Hello {true:\n    Reader\n}"';
+    expect(getAddLooseEndDivertEdit(source, 2, "DONE")).toBeNull();
+    expect(getAddLooseEndDivertEdit(source, 4, "DONE")?.from).toBe(source.length);
   });
 
   it("returns null when the line does not exist", () => {

@@ -15,6 +15,7 @@ import type {
 
 export interface InkCompilerError {
   fileId?: string;
+  locationUnknown?: true;
   line: number;
   column?: number;
   message: string;
@@ -325,6 +326,7 @@ function normalizeCompilerMessage(message?: InkCompilerMessage): InkCompilerErro
     fileId: message.fileId ?? parsed.fileId,
     message: parsed.message, // Use the cleaned message
     ...(message.hint ? { hint: message.hint } : {}),
+    ...(message.locationUnknown ? { locationUnknown: true } : {}),
     type: message.type || parsed.type,
   };
 }

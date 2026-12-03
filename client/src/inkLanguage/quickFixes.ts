@@ -1,3 +1,4 @@
+import { findClosestDivertTarget } from "./fuzzyMatch";
 import type { InkSymbol } from "./inkSymbols";
 
 export interface InkTextEdit {
@@ -75,6 +76,79 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Ink removes comments before interpreting escapes. Keep the original offsets
+// so a change can be applied to the editor text, including quoted dialogue.
+function maskNonCode(source: string): string {
+  const mask = (match: string) => match.replace(/[^\r\n]/g, " ");
+  return source
+    .replace(/\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, mask)
+    .replace(/\\[^\r\n]/g, mask);
+}
+
+function getDivertTargetRanges(source: string, lineNumber: number, target: string) {
+  const line = getLineRange(source, lineNumber);
+  if (!line || !target) return [];
+
+  const pattern = new RegExp(`->\\s*${escapeRegExp(target)}(?![\\p{L}\\p{M}\\p{N}_.])`, "gu");
+  const maskedLine = maskNonCode(source.slice(0, line.to)).slice(line.from);
+  return Array.from(maskedLine.matchAll(pattern), (match) => {
+    const to = line.from + match.index + match[0].length;
+    return { from: to - target.length, to };
+  });
+}
+
+export function getDivertTargetRange(source: string, lineNumber: number, target: string) {
+  const ranges = getDivertTargetRanges(source, lineNumber, target);
+  return ranges.length === 1 ? ranges[0] : null;
+}
+
+export interface InkQuickFix {
+  label: string;
+  edit: InkTextEdit;
+}
+
+type UnresolvedDivertFix = InkQuickFix & {
+  kind: "replace-target" | "create-stitch" | "create-knot";
+};
+
+export function getUnresolvedDivertFixes(
+  source: string,
+  lineNumber: number,
+  target: string,
+  symbols: InkSymbol[],
+  fileId?: string,
+): UnresolvedDivertFix[] {
+  const ranges = getDivertTargetRanges(source, lineNumber, target);
+  if (ranges.length === 0) return [];
+
+  const fixes: UnresolvedDivertFix[] = [];
+  const takesArguments = ranges.some(({ to }) => /^[ \t]*\(/.test(source.slice(to)));
+  const canCreate = !takesArguments && !symbols.some((symbol) => symbol.path === target);
+  const [knotName, stitchName, extra] = target.split(".");
+  if (fileId && stitchName && !extra && canCreate) {
+    const edit = getCreateMissingStitchEdit(source, knotName, stitchName, symbols, fileId);
+    if (edit) fixes.push({ kind: "create-stitch", label: `Create stitch ${stitchName} in ${knotName}`, edit });
+  }
+
+  if (ranges.length === 1) {
+    const closestTarget = findClosestDivertTarget(target, symbols.filter((symbol) => symbol.hasParameters === takesArguments));
+    if (closestTarget) {
+      fixes.push({
+        kind: "replace-target",
+        label: `Change to ${closestTarget.path}`,
+        edit: { ...ranges[0], insert: closestTarget.path },
+      });
+    }
+  }
+
+  if (canCreate) {
+    const edit = getCreateMissingKnotEdit(source, target);
+    if (edit) fixes.push({ kind: "create-knot", label: `Create knot ${target}`, edit });
+  }
+
+  return fixes;
+}
+
 export function getDeclareGlobalVariableEdit(
   source: string,
   name: string,
@@ -143,6 +217,14 @@ export function getAddLooseEndDivertEdit(
 ): InkTextEdit | null {
   const line = getLineRange(source, lineNumber);
   if (!line) return null;
+
+  // inkjs can point to the opening line of a multiline conditional.
+  // Inserting there would terminate only a branch or break the block syntax.
+  let depth = 0;
+  for (const brace of maskNonCode(source.slice(0, line.to)).match(/[{}]/g) ?? []) {
+    depth += brace === "{" ? 1 : -1;
+  }
+  if (depth !== 0) return null;
 
   const indent = line.text.match(/^[ \t]*/)?.[0] ?? "";
   return {

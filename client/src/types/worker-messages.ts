@@ -8,10 +8,11 @@
 
 export interface InkCompilerMessage {
   fileId?: string;
+  locationUnknown?: true;
   message: string;
   hint?: {
     message: string;
-    example: string;
+    example?: string;
   };
   line?: number;
   column?: number;

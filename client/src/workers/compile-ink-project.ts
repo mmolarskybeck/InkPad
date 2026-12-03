@@ -6,14 +6,19 @@ import type {
   InkCompilerMessage,
 } from "@/types/worker-messages";
 
+const BRACE_CONTENT_ERROR = /^Expected some kind of logic, conditional or sequence within braces: \{ \.\.\. \}(?= but saw |$)/;
+const BRACE_CLOSING_ERROR = /^Expected (?:closing brace '}' for inline logic|closing '}' for choice condition)(?= but saw |$)/;
+const MISSING_INCLUDE_ERROR = /^Cannot locate (.+)\. Are you trying a relative import \? This is not yet implemented\.$/;
+
 export function compileInkProject(
   request: CompilerCompileRequest,
 ): CompilerResponse {
   const { requestId, entryFile, files, unresolvedIncludePolicy = "strict" } = request;
   const collectedErrors: InkCompilerMessage[] = [];
+  let source: string | undefined;
 
   try {
-    let source = files[entryFile];
+    source = files[entryFile];
     if (typeof source !== "string") {
       throw new Error(`Entry file "${entryFile}" was not found in this project.`);
     }
@@ -44,7 +49,7 @@ export function compileInkProject(
         const diagnostic = normalizeInkCompilerMessage(message, type);
         const diagnosticSource = files[diagnostic.fileId ?? entryFile];
         const hint = typeof diagnosticSource === "string"
-          ? getInlineChoiceHint(diagnostic, diagnosticSource)
+          ? getInlineChoiceHint(diagnostic, diagnosticSource) ?? getBraceHint(diagnostic, diagnosticSource)
           : undefined;
         collectedErrors.push(hint ? { ...diagnostic, hint } : diagnostic);
       },
@@ -75,18 +80,94 @@ export function compileInkProject(
     };
   } catch (error) {
     const fatalErrors = collectedErrors.filter((item) => item.type === "error");
+    const message = error instanceof Error ? error.message : "Unknown error";
+    const missingInclude = getMissingIncludeDiagnostic(message, entryFile, source, files);
 
     return {
       type: "compile-error",
       requestId,
-      errors: fatalErrors.length > 0
-        ? collectedErrors
-        : [{
-            message: error instanceof Error ? error.message : "Unknown error",
-            type: "error",
-          }],
+      errors: missingInclude
+        ? [...collectedErrors, missingInclude]
+        : fatalErrors.length > 0
+          ? collectedErrors
+          : [{ message, type: "error" }],
     };
   }
+}
+
+function stripInkComments(source: string): string {
+  // Ink removes comments before parsing, preserving the original line numbers.
+  return source.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, (comment) =>
+    comment.replace(/[^\r\n]/g, ""),
+  );
+}
+
+function getBraceHint(
+  diagnostic: InkCompilerMessage,
+  source: string,
+): InkCompilerMessage["hint"] {
+  const { type, line, message } = diagnostic;
+  if (type !== "error" || !line) return undefined;
+
+  const expectsClosing = BRACE_CLOSING_ERROR.test(message);
+  if (!expectsClosing && !BRACE_CONTENT_ERROR.test(message)) return undefined;
+
+  const lines = stripInkComments(source)
+    .replace(/\\[^\r\n]/g, "")
+    .split(/\r\n?|\n/);
+  const openings: number[] = [];
+  let closesBlockOpenedOnLine = false;
+  for (let index = 0; index < lines.length; index++) {
+    const lineNumber = index + 1;
+    for (const brace of lines[index].match(/[{}]/g) ?? []) {
+      if (brace === "{") {
+        openings.push(lineNumber);
+      } else if (openings.pop() === line) {
+        closesBlockOpenedOnLine = true;
+      }
+    }
+  }
+
+  if (openings.includes(line) || (expectsClosing && openings.some((opening) => opening < line))) {
+    return { message: "Check where this brace block closes." };
+  }
+  if (closesBlockOpenedOnLine) {
+    return { message: "Check the expression or conditional inside the braces." };
+  }
+  return undefined;
+}
+
+function getMissingIncludeDiagnostic(
+  message: string,
+  entryFile: string,
+  entrySource: string | undefined,
+  files: Record<string, string>,
+): InkCompilerMessage | undefined {
+  const missingPath = MISSING_INCLUDE_ERROR.exec(message)?.[1];
+  if (!missingPath || entrySource === undefined) return undefined;
+
+  const visited = new Set([entryFile]);
+  const pending = [{ fileId: entryFile, source: entrySource }];
+  const matches: { fileId: string; line: number }[] = [];
+  for (const { fileId, source } of pending) {
+    stripInkComments(source).split(/\r\n?|\n/).forEach((line, index) => {
+      // Match the exact path passed by inkjs to the project file handler.
+      const includePath = /^[ \t]*INCLUDE[ \t]*(.+?)[ \t]*$/.exec(line)?.[1];
+      if (includePath === missingPath) {
+        matches.push({ fileId, line: index + 1 });
+      } else if (includePath && Object.prototype.hasOwnProperty.call(files, includePath) && !visited.has(includePath)) {
+        visited.add(includePath);
+        pending.push({ fileId: includePath, source: files[includePath] });
+      }
+    });
+  }
+
+  return {
+    message,
+    type: "error",
+    ...(matches.length === 1 ? matches[0] : { locationUnknown: true }),
+    hint: { message: `Add ${missingPath} to this project or update the INCLUDE path.` },
+  };
 }
 
 function ignoreUnresolvedIncludes(

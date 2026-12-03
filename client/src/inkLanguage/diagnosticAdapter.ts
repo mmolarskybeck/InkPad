@@ -70,6 +70,16 @@ export function adaptCompilerDiagnostic<T extends InkCompilerError>(
     };
   }
 
+  if (
+    (diagnostic.type === "warning" || diagnostic.type === "error") &&
+    isLooseEndDiagnostic(diagnostic.message)
+  ) {
+    return {
+      ...diagnostic,
+      code: LOOSE_END_CODE,
+    };
+  }
+
   if (diagnostic.type !== "error") return diagnostic;
 
   const targetName = getUnresolvedDivertTarget(diagnostic.message);
@@ -96,13 +106,6 @@ export function adaptCompilerDiagnostic<T extends InkCompilerError>(
       ...diagnostic,
       code: UNASSIGNABLE_VARIABLE_CODE,
       variableName: unassignableVariableName,
-    };
-  }
-
-  if (isLooseEndDiagnostic(diagnostic.message)) {
-    return {
-      ...diagnostic,
-      code: LOOSE_END_CODE,
     };
   }
 

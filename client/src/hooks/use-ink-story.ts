@@ -84,6 +84,7 @@ export function useInkStory() {
   const [latestCompiledRuntimeStory, setLatestCompiledRuntimeStory] = useState<Story | null>(null);
   const [runtimeState, setRuntimeState] = useState<StoryRuntimeState | null>(null);
   const [errors, setErrors] = useState<InkCompilerError[]>([]);
+  const [compiledInput, setCompiledInput] = useState<InkCompileInput | null>(null);
   const [variables, setVariables] = useState<InkVariable[]>([]);
   const [knots, setKnots] = useState<string[]>([]);
   const [variableNames, setVariableNames] = useState<string[]>([]);
@@ -325,6 +326,7 @@ export function useInkStory() {
         || sourceRevision !== sourceRevisionRef.current) {
         return null;
       }
+      setCompiledInput(typeof inkSource === "string" ? null : inkSource);
       applyCompileResult(result, getEntrySource(inkSource), options);
       return result;
     } finally {
@@ -438,6 +440,7 @@ export function useInkStory() {
     variableNamesRef.current = [];
     setVariableNames([]);
     setErrors([]);
+    setCompiledInput(null);
     setKnots([]);
     setHasCompileResult(false);
     setSettledCompileStatus('idle');
@@ -597,6 +600,7 @@ export function useInkStory() {
     runtimeStory: latestCompiledRuntimeStory,
     runtimeState,
     errors,
+    compiledInput,
     variables,
     variablesStale: hasCompileResult && latestCompiledRuntimeStory === null,
     knots,

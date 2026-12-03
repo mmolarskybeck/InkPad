@@ -15,6 +15,10 @@ interface ErrorPanelProps {
   pending?: boolean;
   hasDeferredDiagnostics?: boolean;
   onErrorClick: (error: EditorDiagnostic) => void;
+  getProblemHelp?: (error: EditorDiagnostic) => {
+    hint: string;
+    action?: { label: string; apply: () => void };
+  } | undefined;
   showHeader?: boolean;
   showCompactStatus?: boolean;
 }
@@ -60,6 +64,7 @@ export function ErrorPanel({
   pending = false,
   hasDeferredDiagnostics = false,
   onErrorClick,
+  getProblemHelp,
   showHeader = true,
   showCompactStatus = true,
 }: ErrorPanelProps) {
@@ -71,7 +76,10 @@ export function ErrorPanel({
   );
   const handleCopyMessage = (event: React.MouseEvent<HTMLButtonElement>, error: EditorDiagnostic) => {
     event.stopPropagation();
-    void navigator.clipboard?.writeText(`${formatLocation(error)} - ${error.message}`);
+    const message = error.source === "inkjs" && error.locationUnknown
+      ? error.message
+      : `${formatLocation(error)} - ${error.message}`;
+    void navigator.clipboard?.writeText(message);
   };
 
   return (
@@ -120,12 +128,18 @@ export function ErrorPanel({
           <ul className="p-2" aria-label="Problems">
             {sortedErrors.map((error, index) => {
               const severity = getSeverityPresentation(getEditorDiagnosticSeverity(error));
+              const hasLocation = error.source !== "inkjs" || !error.locationUnknown;
+              const problemHelp = getProblemHelp?.(error);
+              const action = problemHelp?.action;
+              const compilerHint = "hint" in error ? error.hint : undefined;
+              const hint = compilerHint?.message ?? problemHelp?.hint;
               return (
                 <li key={index} className="group relative">
                   <button
                     type="button"
+                    disabled={!hasLocation}
                     onClick={() => onErrorClick(error)}
-                    className="flex w-full items-start gap-2.5 rounded px-2 py-1.5 pr-9 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="flex w-full items-start gap-2.5 rounded px-2 py-1.5 pr-9 text-left transition-colors enabled:hover:bg-accent focus-visible:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <span
                       className={`w-10 shrink-0 pt-px font-mono text-[0.6875rem] font-bold leading-5 tracking-wider ${severity.className}`}
@@ -133,15 +147,17 @@ export function ErrorPanel({
                     >
                       {severity.code}
                     </span>
-                    <span className="min-w-0 flex-1 font-mono text-[0.8125rem] leading-5">
-                      <span className="mr-2 text-text-secondary">{formatLocation(error)}</span>
+                    <span className="min-w-0 flex-1 break-words font-mono text-[0.8125rem] leading-5">
+                      {hasLocation && <span className="mr-2 text-text-secondary">{formatLocation(error)}</span>}
                       <span className="text-text-emphasis">{error.message}</span>
-                      {"hint" in error && error.hint && (
-                        <span className="mt-1 block text-text-secondary">
-                          {error.hint.message}
-                          <code className="block whitespace-pre-wrap break-words text-text-emphasis">
-                            {error.hint.example}
-                          </code>
+                      {hint && (
+                        <span className="mt-1 block break-words text-text-secondary">
+                          {hint}
+                          {compilerHint?.example && (
+                            <code className="block whitespace-pre-wrap break-words text-text-emphasis">
+                              {compilerHint.example}
+                            </code>
+                          )}
                         </span>
                       )}
                     </span>
@@ -151,7 +167,7 @@ export function ErrorPanel({
                       <button
                         type="button"
                         onClick={(event) => handleCopyMessage(event, error)}
-                        className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-text-secondary opacity-0 transition-[opacity,color,background-color] hover:bg-panel-bg hover:text-text-emphasis focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100"
+                        className={`absolute right-2 flex h-6 w-6 items-center justify-center rounded text-text-secondary opacity-0 transition-[opacity,color,background-color] hover:bg-panel-bg hover:text-text-emphasis focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100 ${action ? "top-1" : "top-1/2 -translate-y-1/2"}`}
                         aria-label="Copy problem message"
                       >
                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -159,6 +175,15 @@ export function ErrorPanel({
                     </TooltipTrigger>
                     <TooltipContent side="left">Copy problem message</TooltipContent>
                   </Tooltip>
+                  {action && (
+                    <button
+                      type="button"
+                      onClick={action.apply}
+                      className="mb-2 ml-[3.625rem] max-w-[calc(100%_-_5.875rem)] break-words rounded border border-border-color bg-panel-bg px-2 py-1 text-left text-[0.75rem] leading-4 text-text-emphasis transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      {action.label}
+                    </button>
+                  )}
                 </li>
               );
             })}

@@ -58,7 +58,8 @@ import { inkAutoClose } from "@/editor/codemirror/auto-close";
 import { lineNumberToOffset } from "@/editor/codemirror/coordinates";
 import { inkCompletions } from "@/editor/codemirror/completion";
 import { INK_SNIPPETS, type InkSnippet } from "@/features/snippets/ink-snippets";
-import { toCodeMirrorDiagnostics } from "@/editor/codemirror/diagnostics";
+import type { InkTextEdit } from "@/inkLanguage/quickFixes";
+import { applyQuickFixEdit, toCodeMirrorDiagnostics } from "@/editor/codemirror/diagnostics";
 import { diagnosticRows } from "@/editor/codemirror/diagnostic-lines";
 import { inkGoToDefinition } from "@/editor/codemirror/go-to-definition";
 import { inkInfoHover } from "@/editor/codemirror/hover";
@@ -81,6 +82,14 @@ import type { InkSymbol, InkVariableSymbol } from "@/inkLanguage/inkSymbols";
 /** A moment that plausibly marks the end of an edit, offered to the live compiler. */
 export type EditCommitSignal = "space" | "newline" | "punctuation" | "line-change" | "blur";
 
+export interface EditorQuickFixRequest {
+  projectId: string;
+  fileId: string;
+  source: string;
+  edit: InkTextEdit;
+  selectBeforeEdit: boolean;
+}
+
 export interface CodeMirrorEditorProps {
   value: string;
   onChange: (value: string) => void;
@@ -90,6 +99,8 @@ export interface CodeMirrorEditorProps {
   onEditingLineChange?: (line: number | null) => void;
   onControlStateChange?: (state: CodeMirrorEditorControlState) => void;
   errors: EditorDiagnostic[];
+  quickFixRequest?: EditorQuickFixRequest | null;
+  onQuickFixComplete?: (request: EditorQuickFixRequest) => void;
   symbols?: InkSymbol[];
   variables?: InkVariableSymbol[];
   snippets?: InkSnippet[];
@@ -447,6 +458,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
   onEditingLineChange,
   onControlStateChange,
   errors,
+  quickFixRequest,
+  onQuickFixComplete,
   symbols = [],
   variables = [],
   snippets = INK_SNIPPETS,
@@ -763,39 +776,40 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     if (!view) return;
 
     syncingRef.current = true;
-    onEditingLineChangeRef.current?.(null);
-    if (options.history === "reset") {
-      view.setState(createState(nextValue, options.selection));
-      view.dispatch(setDiagnostics(
-        view.state,
-        options.diagnostics === "clear"
-          ? []
-          : toCodeMirrorDiagnostics(view.state, errorsRef.current, {
-              activeFileId: fileId,
-              symbols: symbolsRef.current,
-            }),
-      ));
-    } else {
-      const selection = options.selection
-        ? EditorSelection.range(
-            Math.min(options.selection.from, nextValue.length),
-            Math.min(options.selection.to ?? options.selection.from, nextValue.length),
-          )
-        : undefined;
+    try {
+      onEditingLineChangeRef.current?.(null);
+      if (options.history === "reset") {
+        view.setState(createState(nextValue, options.selection));
+        view.dispatch(setDiagnostics(
+          view.state,
+          options.diagnostics === "clear"
+            ? []
+            : toCodeMirrorDiagnostics(view.state, errorsRef.current, {
+                activeFileId: fileId,
+                symbols: symbolsRef.current,
+              }),
+        ));
+      } else {
+        const selection = options.selection
+          ? EditorSelection.range(
+              Math.min(options.selection.from, nextValue.length),
+              Math.min(options.selection.to ?? options.selection.from, nextValue.length),
+            )
+          : undefined;
 
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: nextValue },
-        selection,
-        annotations: isolateHistory.of("full"),
-        userEvent: "input.replace",
-      });
-    }
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: nextValue },
+          selection,
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.replace",
+        });
+      }
 
-    lastEmittedValueRef.current = nextValue;
-    updateControlState(view);
-    setTimeout(() => {
+      lastEmittedValueRef.current = nextValue;
+      updateControlState(view);
+    } finally {
       syncingRef.current = false;
-    }, 0);
+    }
   }, [createState, fileId, updateControlState]);
 
   const insertTextAtCursor = useCallback((insert: string | CodeMirrorEditorInsertOptions) => {
@@ -945,11 +959,18 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     runCommand,
   ]);
 
+  // Set the pre-edit cursor in a newly opened file so Undo returns to the edit site.
+  const quickFixOffset = quickFixRequest?.selectBeforeEdit
+    && quickFixRequest.fileId === fileId
+    && quickFixRequest.source === value.replace(/\r\n?/g, "\n")
+    ? quickFixRequest.edit.from
+    : undefined;
+
   useEffect(() => {
     if (!containerRef.current || viewRef.current) return;
 
     const view = new EditorView({
-      state: createState(value),
+      state: createState(value, quickFixOffset === undefined ? undefined : { from: quickFixOffset }),
       parent: containerRef.current,
     });
     viewRef.current = view;
@@ -1039,14 +1060,34 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       history: didSwitchDocument ? "reset" : "preserve",
       diagnostics: didSwitchDocument ? "clear" : "reapply",
       selection: didSwitchDocument
-        ? undefined
+        ? (quickFixOffset === undefined ? undefined : { from: quickFixOffset })
         : {
             from: selection.from,
             to: selection.to,
           },
     });
     lastSyncedDocumentIdRef.current = documentId;
-  }, [documentId, fileName, replaceDocument, value]);
+  }, [documentId, fileName, quickFixOffset, replaceDocument, value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || quickFixRequest?.fileId !== fileId) return;
+
+    // Let React finish mounting or switching the document before applying the edit.
+    // Cleanup also cancels the first effect pass during a Strict Mode mount.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (viewRef.current === view
+        && lastSyncedDocumentIdRef.current === documentId
+        && view.state.doc.toString() === quickFixRequest.source) {
+        applyQuickFixEdit(view, quickFixRequest.edit);
+        emitChangeNow();
+      }
+      onQuickFixComplete?.(quickFixRequest);
+    });
+    return () => { cancelled = true; };
+  }, [documentId, emitChangeNow, fileId, onQuickFixComplete, quickFixRequest]);
 
   useEffect(() => {
     const view = viewRef.current;
