@@ -92,13 +92,6 @@ function MobileMenuDisclosure({
   );
 }
 
-/**
- * Desktop toolbar tiers. Above 1120px every action keeps its text label;
- * between md and 1120px the same actions render icon-only (with tooltips)
- * so nothing has to be hidden behind the hamburger.
- */
-export type ToolbarVariant = "labels" | "icons";
-
 interface ToolbarActionButtonProps extends ComponentPropsWithoutRef<typeof Button> {
   icon: LucideIcon;
   label: string;
@@ -243,15 +236,11 @@ export function TopMenu({
   // The dialog's code loads on first open, then stays mounted so it can animate closed.
   const [hasOpenedHtmlExport, setHasOpenedHtmlExport] = useState(false);
   if (isHtmlExportOpen && !hasOpenedHtmlExport) setHasOpenedHtmlExport(true);
-  // Three toolbar tiers: labels (>=1120px), icon-only (md..1120px), and the
-  // Run + hamburger sheet below md.
+  // Compact knot navigation first to make room for labeled file actions.
   const hasDesktopToolbar = useMediaQuery("(min-width: 768px)");
-  const hasToolbarLabels = useMediaQuery("(min-width: 1120px)");
-  const hasRunLabel = useMediaQuery("(min-width: 900px)");
+  const showLabels = useMediaQuery("(min-width: 900px)");
+  const showKnotSelect = useMediaQuery("(min-width: 1120px)");
   const showSaveLabels = useMediaQuery("(min-width: 1280px)");
-  const toolbarVariant: ToolbarVariant = hasToolbarLabels ? "labels" : "icons";
-  const showLabels = toolbarVariant === "labels";
-  const showRunLabel = hasToolbarLabels || hasRunLabel;
   const recentProjects = useMemo(() => recentFiles.slice(0, 8).map((file) => ({
     file,
     name: tryParseInkProject(file.content)?.name ?? file.settings?.title ?? file.name.replace(/\.ink$/i, ""),
@@ -382,7 +371,7 @@ export function TopMenu({
         </ToolbarTooltip>
         <DropdownMenuContent
           align="start"
-          className="w-52 bg-panel-bg border-border-color"
+          className="w-max whitespace-nowrap bg-panel-bg border-border-color"
           onCloseAutoFocus={(event) => {
             if (!skipNewMenuFocusRestoreRef.current) return;
             skipNewMenuFocusRestoreRef.current = false;
@@ -414,7 +403,7 @@ export function TopMenu({
   return (
     <div
       data-testid="top-menu"
-      className="flex h-11 items-center justify-between gap-2 overflow-hidden border-b border-border-color bg-panel-bg px-2 md:h-[52px] md:gap-2.5 md:px-3"
+      className="flex h-11 items-center gap-2 overflow-hidden border-b border-border-color bg-panel-bg px-2 md:grid md:h-[52px] md:grid-cols-[minmax(min(20rem,34%),1fr)_auto_minmax(max-content,1fr)] md:gap-4 md:px-3"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-2.5">
         <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
@@ -423,29 +412,28 @@ export function TopMenu({
             inkpad
           </span>
         </div>
-        
-        <div className="flex min-w-0 flex-1 items-center gap-1 border-l border-border-color pl-2 md:w-[210px] md:flex-none md:pl-2.5 min-[1280px]:w-[360px]">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <EditableTitle
-              title={title}
-              onTitleChange={onTitleChange}
-              className="h-8 min-w-0 flex-initial px-1"
-            />
-            <SaveDetailsPopover
-              saveState={saveState}
-              saveErrorMessage={saveErrorMessage}
-              openStorageDetailsSignal={openStorageDetailsSignal}
-              focusRequestedStorageDetails={focusRequestedStorageDetails}
-              showSaveLabels={showSaveLabels}
-              isExporting={isExporting}
-              onManageSaves={onManageSaves}
-              exportsProjectBackup={Boolean(projectBackup)}
-              onExportBackup={projectBackup?.onSelect ?? onExportInk}
-            />
-          </div>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 border-l border-border-color pl-2 md:pl-2.5">
+          <EditableTitle
+            title={title}
+            onTitleChange={onTitleChange}
+            className="h-8 min-w-0 flex-initial px-1"
+            inputClassName="w-full"
+          />
+          <SaveDetailsPopover
+            saveState={saveState}
+            saveErrorMessage={saveErrorMessage}
+            openStorageDetailsSignal={openStorageDetailsSignal}
+            focusRequestedStorageDetails={focusRequestedStorageDetails}
+            showSaveLabels={showSaveLabels}
+            isExporting={isExporting}
+            onManageSaves={onManageSaves}
+            exportsProjectBackup={Boolean(projectBackup)}
+            onExportBackup={projectBackup?.onSelect ?? onExportInk}
+          />
         </div>
-        
-        {hasDesktopToolbar && (
+      </div>
+
+      {hasDesktopToolbar && (
         <div className="flex items-center gap-0.5">
           {renderNewMenu()}
 
@@ -504,11 +492,10 @@ export function TopMenu({
             <TooltipContent side="bottom">Settings</TooltipContent>
           </Tooltip>
         </div>
-        )}
-      </div>
+      )}
 
       {hasDesktopToolbar && (
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 justify-self-end">
         <ToolbarTooltip enabled label="Help">
           <ToolbarActionButton
             ref={desktopHelpRef}
@@ -522,11 +509,11 @@ export function TopMenu({
         </ToolbarTooltip>
         <div aria-hidden="true" className="h-4 w-px bg-border-color" />
 
-        {showLabels ? (
+        {showKnotSelect ? (
           <Select onValueChange={handleKnotNavigation} disabled={!hasKnots}>
             <SelectTrigger
               aria-label="Navigate to knot"
-              className="h-8 min-w-[156px] border-border-color bg-panel-bg px-2.5 text-[0.8125rem] text-text-emphasis transition-colors hover:bg-accent focus:border-accent-blue disabled:opacity-40 data-[placeholder]:text-text-secondary"
+              className="h-8 w-44 gap-2 border-border-color bg-panel-bg px-2.5 text-[0.8125rem] text-text-emphasis transition-colors hover:bg-accent focus:border-accent-blue disabled:opacity-40 data-[placeholder]:text-text-secondary [&>span]:truncate [&>svg]:shrink-0"
             >
               <SelectValue placeholder={hasKnots ? "Navigate to knot..." : "No knots yet"} />
             </SelectTrigger>
@@ -596,13 +583,10 @@ export function TopMenu({
               onClick={onRun}
               aria-label="Run story"
               aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.run.keys)}
-              className={cn(
-                "h-8 bg-success text-[0.8125rem] font-semibold text-editor-bg hover:brightness-105",
-                showRunLabel ? "gap-1.5 px-3.5" : "w-8 p-0",
-              )}
+              className="h-8 gap-1.5 bg-success px-3.5 text-[0.8125rem] font-semibold text-editor-bg hover:brightness-105"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              {showRunLabel ? "Run" : null}
+              Run
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.run.keys}>Compile and run story</TooltipContent>

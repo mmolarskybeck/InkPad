@@ -155,7 +155,7 @@ export function SaveDetailsPopover({
               <button
                 type="button"
                 aria-label={`${saveStatus.announcement}. Storage and export details`}
-                className="flex h-9 w-[6.5rem] shrink-0 items-center gap-1.5 rounded-sm px-1 text-left text-text-secondary hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
+                className="flex h-9 min-w-8 shrink-0 items-center gap-1.5 rounded-sm px-1 text-left text-text-secondary hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
                 data-testid="save-status-trigger"
               >
                 {saveStatus.kind === "dirty" || saveStatus.kind === "saving" ? <LoaderCircle className="save-status-spinner h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" /> : null}
