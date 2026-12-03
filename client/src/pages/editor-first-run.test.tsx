@@ -6,6 +6,8 @@ import { FileOperations } from "@/lib/file-operations";
 import { setApplePlatformForTests } from "@/lib/keyboard-shortcuts";
 import { TUTORIAL_FILE_NAME, TUTORIAL_STORY } from "@/data/tutorial-story";
 
+const usageStatsNotice = { name: "Help improve InkPad?" };
+
 vi.mock("@/components/editor/codemirror-editor", async () => {
   const { forwardRef, useImperativeHandle, useRef } = await import("react");
   return {
@@ -86,7 +88,7 @@ it("leaves AltGr+N alone on Windows layouts where it types a letter", async () =
 
 it("waits for opt-in, remembers it across reloads, and lets Settings turn it off or on", async () => {
   const firstVisit = render(<App />);
-  await screen.findByRole("complementary", { name: "Share anonymous usage stats?" });
+  await screen.findByRole("complementary", usageStatsNotice);
   expect(isAnalyticsEnabled()).toBe(false);
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   expect(await screen.findByRole("textbox", { name: "Ink source" })).toBeVisible();
@@ -97,7 +99,7 @@ it("waits for opt-in, remembers it across reloads, and lets Settings turn it off
 
   render(<App />);
   await screen.findByRole("textbox", { name: "Ink source" });
-  expect(screen.queryByText("Share anonymous usage stats?")).not.toBeInTheDocument();
+  expect(screen.queryByRole("complementary", usageStatsNotice)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
   fireEvent.mouseDown(await screen.findByRole("tab", { name: "InkPad" }), { button: 0 });
   const toggle = await screen.findByRole("switch", { name: "Share anonymous usage stats" });
@@ -119,5 +121,5 @@ it("remembers dismissal as a decision to leave usage stats off", async () => {
 
   render(<App />);
   await screen.findByRole("textbox", { name: "Ink source" });
-  expect(screen.queryByText("Share anonymous usage stats?")).not.toBeInTheDocument();
+  expect(screen.queryByRole("complementary", usageStatsNotice)).not.toBeInTheDocument();
 });
