@@ -69,9 +69,9 @@ Export options include:
 - `.ink` source files (individual files or the entry file of a multi-file project) — portable, editable in other tools
 - `.inkpad` bundles (complete project with all files, metadata, and settings) — preserves full fidelity for backup or transfer between devices
 - `.json` export (compiled story data for developers)
-- Playable web story as a ZIP containing `index.html`, with an optional author guide (`README.html`) and optional editable project (`source.inkpad`)
+- Playable story as a single `.html` file you can open in a browser and play offline. Select the author guide (`README.html`), editable project (`source.inkpad`), or both to download a ZIP containing those files and `index.html`.
 
-Compiled JSON and `index.html` are output formats, not editable InkPad projects. If you include `source.inkpad` in a playable export, that file can be opened in InkPad again. Source inclusion is off by default because anyone with the ZIP can read comments, alternate branches, and unpublished material.
+Use the original project or an exported `source.inkpad` file to edit the story again in InkPad. Source inclusion is off by default because anyone with the ZIP can read comments, alternate branches, and unpublished material.
 
 ## What is ink?
 

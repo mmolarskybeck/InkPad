@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, FileCode, FileText, FolderArchive, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -70,10 +70,11 @@ interface ToggleRowProps {
   label: string;
   description: ReactNode;
   checked: boolean;
+  disabled?: boolean;
   onCheckedChange: (checked: boolean) => void;
 }
 
-function ToggleRow({ id, label, description, checked, onCheckedChange }: ToggleRowProps) {
+function ToggleRow({ id, label, description, checked, disabled, onCheckedChange }: ToggleRowProps) {
   const descriptionId = `${id}-description`;
   return (
     <div className="flex items-start justify-between gap-4">
@@ -88,6 +89,7 @@ function ToggleRow({ id, label, description, checked, onCheckedChange }: ToggleR
       <Switch
         id={id}
         checked={checked}
+        disabled={disabled}
         onCheckedChange={onCheckedChange}
         aria-describedby={descriptionId}
         className="mt-0.5"
@@ -130,6 +132,7 @@ export function PlayableHtmlExportDialog({
     author: metadata.author ?? "",
     ...DEFAULT_HTML_EXPORT_APPEARANCE,
   }));
+  const [isPreparing, setIsPreparing] = useState(false);
   const [rememberChoices, setRememberChoices] = useState(true);
   const [exportError, setExportError] = useState<string | null>(null);
   const [localFileTheme, setLocalFileTheme] = useState<ThemeName | null>(metadata.theme);
@@ -157,39 +160,50 @@ export function PlayableHtmlExportDialog({
       author: savedOptions?.author ?? metadata.author ?? "",
       theme: defaultTheme,
       font: storyTypeface,
-      includeReadme: savedOptions?.includeReadme ?? DEFAULT_HTML_EXPORT_APPEARANCE.includeReadme,
-      includeSource: savedOptions?.includeSource ?? DEFAULT_HTML_EXPORT_APPEARANCE.includeSource,
+      includeReadme: DEFAULT_HTML_EXPORT_APPEARANCE.includeReadme,
+      includeSource: DEFAULT_HTML_EXPORT_APPEARANCE.includeSource,
     });
     setRememberChoices(true);
     setExportError(null);
   }, [metadata.author, metadata.theme, metadata.title, open, resolvedTheme, savedOptions, storyTypeface]);
 
-  const update = (patch: Partial<HtmlExportOptions>) =>
+  const update = (patch: Partial<HtmlExportOptions>) => {
+    setExportError(null);
     setOptions((current) => ({ ...current, ...patch }));
+  };
+
+  const isZip = options.includeReadme || options.includeSource;
+  const format = isZip ? "zip" : "html";
+  const formatLabel = isZip ? "ZIP" : "HTML";
+  const downloadFilename = replaceFilenameExtension(filename, `.${format}`);
+  const downloadPending = isExporting || isPreparing;
 
   const handleExport = async () => {
-    if (isExporting) return;
+    if (downloadPending) return;
+    setIsPreparing(true);
     setExportError(null);
-    let result: StoryHtmlExportResult;
     try {
-      result = await onExport({
+      const result = await onExport({
         ...options,
         title: options.title.trim() || "Untitled Story",
         author: options.author.trim(),
+        format,
         rememberChoices,
       });
+      if (!result.ok) throw new Error(result.message);
+      toast.success(`Download started: ${result.filename}`, {
+        description: isZip
+          ? "Unzip and open index.html to play."
+          : "Open the HTML file in a browser to play.",
+        duration: 5000,
+      });
     } catch (error) {
-      setExportError(`Could not create the ZIP: ${error instanceof Error ? error.message : "An unexpected error occurred."} Check the story and available browser storage, then try again.`);
+      const message = error instanceof Error && error.message ? error.message : "An unexpected error occurred.";
+      setExportError(`Could not prepare the ${formatLabel} download. ${message} Check the story and try again.`);
       return;
+    } finally {
+      setIsPreparing(false);
     }
-    if (!result.ok) {
-      setExportError(`Could not create the ZIP: ${result.message || "An unexpected error occurred."} Check the story and available browser storage, then try again.`);
-      return;
-    }
-    toast.success("ZIP download started", {
-      description: "Unzip and open index.html to play.",
-      duration: 5000,
-    });
     onOpenChange(false);
   };
 
@@ -197,7 +211,6 @@ export function PlayableHtmlExportDialog({
   const themeMatchesFile = localFileTheme !== null && options.theme === localFileTheme;
   const themeIsDefault = options.theme === defaultTheme;
   const showSetFileTheme = !themeIsDefault && options.theme !== localFileTheme;
-  const zipFilename = replaceFilenameExtension(filename, ".zip");
 
   const themeName = capTheme(options.theme);
   let themeStatusText: ReactNode;
@@ -247,8 +260,7 @@ export function PlayableHtmlExportDialog({
             Export playable HTML
           </DialogTitle>
           <DialogDescription className="max-w-[65ch] text-[0.8125rem] text-text-secondary">
-            Download a playable version of your story to share, publish online, or open in a browser.
-            No internet connection is required to play.
+            Download a playable story you can open in a browser and play offline.
           </DialogDescription>
         </DialogHeader>
 
@@ -381,13 +393,15 @@ export function PlayableHtmlExportDialog({
                 />
               </div>
               <div className="flex min-w-0 flex-col gap-5 border-t border-border-color/60 pt-5 min-[700px]:border-l min-[700px]:border-t-0 min-[700px]:pl-6 min-[700px]:pt-0">
-                <Section title="Include in ZIP">
+                <Section title="Include extra files">
+                  <Hint>Adding either file bundles your story into a ZIP.</Hint>
                   <div className="flex flex-col gap-4">
                     <ToggleRow
                       id="include-readme-switch"
                       label="Author guide"
                       description="Instructions for publishing and customizing your story."
                       checked={options.includeReadme}
+                      disabled={downloadPending}
                       onCheckedChange={(includeReadme) => update({ includeReadme })}
                     />
                     <ToggleRow
@@ -401,39 +415,17 @@ export function PlayableHtmlExportDialog({
                         </>
                       }
                       checked={options.includeSource}
+                      disabled={downloadPending}
                       onCheckedChange={(includeSource) => update({ includeSource })}
                     />
                   </div>
                 </Section>
 
-                <Section title="ZIP contents">
-                  <ul aria-live="polite" aria-relevant="additions removals" className="divide-y divide-border-color/60 rounded-md border border-border-color/60 bg-editor-bg">
-                    <li className="flex flex-wrap items-center gap-x-2 px-3 py-2 text-xs">
-                      <FileCode aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
-                      <code className="font-mono text-text-emphasis">index.html</code>
-                      <span className="ml-auto text-text-secondary">Playable story</span>
-                    </li>
-                    {options.includeReadme && (
-                      <li className="flex flex-wrap items-center gap-x-2 px-3 py-2 text-xs">
-                        <FileText aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
-                        <code className="font-mono text-text-emphasis">README.html</code>
-                        <span className="ml-auto text-text-secondary">Author guide</span>
-                      </li>
-                    )}
-                    {options.includeSource && (
-                      <li className="flex flex-wrap items-center gap-x-2 px-3 py-2 text-xs">
-                        <FolderArchive aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
-                        <code className="font-mono text-text-emphasis">source.inkpad</code>
-                        <span className="ml-auto text-text-secondary">Editable project</span>
-                      </li>
-                    )}
-                  </ul>
-                </Section>
                 <div className="border-t border-border-color/60 pt-4">
                   <ToggleRow
                     id="remember-export-switch"
                     label="Remember these choices"
-                    description="Reuse these settings for this story’s next export."
+                    description="Reuse the story title and author in future exports."
                     checked={rememberChoices}
                     onCheckedChange={setRememberChoices}
                   />
@@ -443,8 +435,8 @@ export function PlayableHtmlExportDialog({
           </div>
 
           <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border-color/60 px-4 py-3 sm:justify-between sm:space-x-0 sm:px-6">
-            <p title={zipFilename} className="min-w-0 flex-[1_1_12rem] truncate text-[0.75rem] leading-5 text-text-secondary">
-              Downloads as <Code>{zipFilename}</Code>
+            <p title={downloadFilename} className="min-w-0 flex-[1_1_12rem] truncate text-[0.75rem] leading-5 text-text-secondary">
+              Downloads as <Code>{downloadFilename}</Code>
             </p>
             <div className="ml-auto flex shrink-0 justify-end gap-2">
               <Button
@@ -456,9 +448,9 @@ export function PlayableHtmlExportDialog({
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={isExporting} aria-live="polite">
-                {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
-                {isExporting ? "Preparing…" : "Download ZIP"}
+              <Button type="submit" size="sm" disabled={downloadPending} aria-live="polite">
+                {isPreparing ? <Loader2 className="motion-safe:animate-spin" /> : <Download />}
+                {isPreparing ? `Preparing ${formatLabel}…` : `Download ${formatLabel}`}
               </Button>
             </div>
           </DialogFooter>

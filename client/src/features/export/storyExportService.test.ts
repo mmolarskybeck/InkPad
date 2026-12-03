@@ -61,6 +61,7 @@ describe("story export filenames", () => {
   });
 
   it("keeps the file name for web export even when source metadata changes the title", async () => {
+    const createSourceBundle = vi.fn();
     const result = await exportStoryHtml({
       source: "Opening",
       title: "Stored Story Title",
@@ -70,7 +71,8 @@ describe("story export filenames", () => {
         author: "Export Author",
         theme: "high-contrast",
         font: "mono",
-        includeReadme: false,
+        includeReadme: true,
+        includeSource: true,
       },
       compileStory: async () => ({
         requestId: "compile",
@@ -79,24 +81,20 @@ describe("story export filenames", () => {
         errors: [],
         knots: [],
       }),
+      createSourceBundle,
     });
 
-    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), "My File Name.zip");
-    expect(result).toEqual({ filename: "My File Name.zip", includedFiles: [] });
+    expect(downloadTextFile).toHaveBeenCalledWith("<html></html>", "My File Name.html", "text/html;charset=utf-8");
+    expect(result).toEqual({ filename: "My File Name.html", includedFiles: [] });
     expect(buildStoryHtml).toHaveBeenCalledWith("{}", expect.objectContaining({
       title: "Export-only Title",
       author: "Export Author",
       theme: "high-contrast",
       font: "mono",
     }));
-    expect(createStoryZip).toHaveBeenCalledWith({
-      html: "<html></html>",
-      title: "Export-only Title",
-      includeReadme: false,
-      sourceBundle: undefined,
-      theme: "high-contrast",
-      font: "mono",
-    });
+    expect(createStoryZip).not.toHaveBeenCalled();
+    expect(createSourceBundle).not.toHaveBeenCalled();
+    expect(downloadBlob).not.toHaveBeenCalled();
   });
 
   it("reports optional files only when they are added to the ZIP", async () => {
@@ -120,8 +118,9 @@ describe("story export filenames", () => {
         knots: [],
       }),
       createSourceBundle: async () => new Blob(["source"]),
-    });
+    }, "zip");
 
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), "story.zip");
     expect(result).toEqual({
       filename: "story.zip",
       includedFiles: ["README.html", "source.inkpad"],

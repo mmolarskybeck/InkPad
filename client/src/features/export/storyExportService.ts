@@ -8,6 +8,7 @@ import {
 } from "@/lib/tag-interpreter";
 import {
   DEFAULT_HTML_EXPORT_APPEARANCE,
+  type HtmlExportFormat,
   type HtmlExportOptions,
 } from "./html-export-options";
 
@@ -70,12 +71,12 @@ export async function exportCompiledJson(
   );
 }
 
-export async function exportStoryHtml(options: StoryExportOptions): Promise<{ filename: string; includedFiles: string[] }> {
+export async function exportStoryHtml(
+  options: StoryExportOptions,
+  format: HtmlExportFormat = "html",
+): Promise<{ filename: string; includedFiles: string[] }> {
   const result = await compileForExport(options);
-  const [{ buildStoryHtml }, { createStoryZip }] = await Promise.all([
-    import("./htmlTemplate"),
-    import("./zipExport"),
-  ]);
+  const { buildStoryHtml } = await import("./htmlTemplate");
   const resolvedStoryMetadata = resolveMetadata(
     parseGlobalTags(result.runtimeStory?.globalTags),
     {
@@ -103,6 +104,16 @@ export async function exportStoryHtml(options: StoryExportOptions): Promise<{ fi
     theme: htmlOptions.theme,
     font: htmlOptions.font,
   });
+  const filename = replaceFilenameExtension(
+    options.filename ?? getFilename(metadata.title, ".ink"),
+    `.${format}`,
+  );
+  if (format === "html") {
+    downloadTextFile(html, filename, "text/html;charset=utf-8");
+    return { filename, includedFiles: [] };
+  }
+
+  const { createStoryZip } = await import("./zipExport");
   const sourceBundle = htmlOptions.includeSource && options.createSourceBundle
     ? await options.createSourceBundle()
     : undefined;
@@ -114,11 +125,6 @@ export async function exportStoryHtml(options: StoryExportOptions): Promise<{ fi
     theme: htmlOptions.theme,
     font: htmlOptions.font,
   });
-  const filename = replaceFilenameExtension(
-    options.filename ?? getFilename(metadata.title, ".ink"),
-    ".zip",
-  );
-
   downloadBlob(zipBlob, filename);
   return {
     filename,

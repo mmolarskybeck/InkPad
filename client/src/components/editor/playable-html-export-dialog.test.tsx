@@ -20,7 +20,7 @@ const metadataNoTheme: StoryMetadata = {
   theme: null,
   sourceFields: new Set<MetadataField>(["title", "author"]),
 };
-const successfulExport = { ok: true as const, filename: "Story File.zip", includedFiles: [] };
+const successfulExport = { ok: true as const, filename: "Story File.html", includedFiles: [] };
 
 describe("PlayableHtmlExportDialog", () => {
   it("keeps options open after failure and announces success with the generated filename on retry", async () => {
@@ -28,7 +28,7 @@ describe("PlayableHtmlExportDialog", () => {
     const onOpenChange = vi.fn();
     const onExport = vi.fn()
       .mockResolvedValueOnce({ ok: false, message: "Compilation failed", error: new Error("Compilation failed") })
-      .mockResolvedValueOnce({ ok: true, filename: "Actual Story.zip", includedFiles: ["README.html"] });
+      .mockResolvedValueOnce({ ok: true, filename: "Actual Story.html", includedFiles: [] });
 
     render(
       <PlayableHtmlExportDialog
@@ -48,16 +48,16 @@ describe("PlayableHtmlExportDialog", () => {
     const titleInput = screen.getByLabelText("Story title");
     await user.clear(titleInput);
     await user.type(titleInput, "Keep these choices");
-    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+    await user.click(screen.getByRole("button", { name: "Download HTML" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/Compilation failed.*try again/i);
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Story title")).toHaveValue("Keep these choices");
 
-    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+    await user.click(screen.getByRole("button", { name: "Download HTML" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(toast.success).toHaveBeenCalledWith("ZIP download started", {
-      description: "Unzip and open index.html to play.",
+    expect(toast.success).toHaveBeenCalledWith("Download started: Actual Story.html", {
+      description: "Open the HTML file in a browser to play.",
       duration: 5000,
     });
   });
@@ -81,9 +81,10 @@ describe("PlayableHtmlExportDialog", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+    await user.click(screen.getByRole("button", { name: "Download HTML" }));
 
     expect(onExport).toHaveBeenCalledWith(expect.objectContaining({
+      format: "html",
       theme: "sepia",
       font: "serif",
       rememberChoices: true,
@@ -109,7 +110,7 @@ describe("PlayableHtmlExportDialog", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+    await user.click(screen.getByRole("button", { name: "Download HTML" }));
 
     expect(onExport).toHaveBeenCalledWith(expect.objectContaining({
       theme: "dark",
@@ -207,7 +208,7 @@ describe("PlayableHtmlExportDialog", () => {
     );
 
     await user.click(screen.getByRole("switch", { name: "Remember these choices" }));
-    await user.click(screen.getByRole("button", { name: "Download ZIP" }));
+    await user.click(screen.getByRole("button", { name: "Download HTML" }));
 
     expect(onExport).toHaveBeenCalledWith(expect.objectContaining({
       rememberChoices: false,

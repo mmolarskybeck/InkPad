@@ -1393,15 +1393,20 @@ export default function Editor() {
 
   const handleHtmlExport = useCallback(async (request: HtmlExportRequest) => {
     const {
+      format,
       rememberChoices,
       ...htmlExport
     } = request;
     const exportingProject = activeStorageRef.current;
-    const result = await exportHtml(htmlExport);
+    const result = await exportHtml(htmlExport, format);
     if (!result.ok) return result;
     if (rememberChoices && activeStorageRef.current === exportingProject) {
       await handleProjectSettingsChange({
-        htmlExport,
+        htmlExport: {
+          ...htmlExport,
+          includeReadme: DEFAULT_HTML_EXPORT_APPEARANCE.includeReadme,
+          includeSource: DEFAULT_HTML_EXPORT_APPEARANCE.includeSource,
+        },
         storyTypeface: htmlExport.font,
       });
     }

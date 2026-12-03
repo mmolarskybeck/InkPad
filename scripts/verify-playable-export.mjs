@@ -27,43 +27,72 @@ try {
   });
   await page.getByRole("button", { name: /^(Auto)?[Ss]aved in this browser.*Storage and export details/ }).waitFor();
 
-  await page.getByRole("button", { name: "Export", exact: true }).click();
-  await page.getByRole("menuitem", { name: /Playable HTML/ }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.waitFor();
+  async function openPlayableExport() {
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Playable HTML/ }).click();
+    await dialog.getByRole("button", { name: "Download HTML", exact: true }).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Download ZIP", exact: true }).count(), 0);
+    assert.equal(await dialog.getByRole("switch", { name: "Author guide" }).isChecked(), false);
+    assert.equal(await dialog.getByRole("switch", { name: "Editable project source" }).isChecked(), false);
+  }
+
+  await openPlayableExport();
 
   // A failed export keeps the dialog and its selections available for retry.
   await context.route("**/templates/story-template.html", route => route.abort());
-  await dialog.getByRole("button", { name: /Export|Download ZIP/ }).last().click();
+  await dialog.getByRole("button", { name: "Download HTML", exact: true }).click();
   await dialog.getByRole("alert").waitFor();
   assert.equal(await dialog.isVisible(), true);
   await context.unroute("**/templates/story-template.html");
 
-  for (const includeExtras of [true, false]) {
-    if (!includeExtras) {
-      await page.getByRole("button", { name: "Export", exact: true }).click();
-      await page.getByRole("menuitem", { name: /Playable HTML/ }).click();
+  const guide = dialog.getByRole("switch", { name: "Author guide" });
+  const source = dialog.getByRole("switch", { name: "Editable project source" });
+  await guide.check();
+  await dialog.getByRole("button", { name: "Download ZIP", exact: true }).waitFor();
+  await dialog.getByRole("alert").waitFor({ state: "hidden" });
+  await guide.uncheck();
+
+  for (const [variant, includeGuide, includeSource] of [
+    ["html", false, false],
+    ["guide", true, false],
+    ["source", false, true],
+    ["both", true, true],
+  ]) {
+    const isZip = includeGuide || includeSource;
+    if (isZip) {
+      await openPlayableExport();
+      await guide.setChecked(includeGuide);
+      await source.setChecked(includeSource);
     }
-    await dialog.locator("#include-readme-switch").setChecked(includeExtras);
-    await dialog.locator("#include-source-switch").setChecked(includeExtras);
     const pendingDownload = page.waitForEvent("download");
-    await dialog.getByRole("button", { name: /Export|Download ZIP/ }).last().click();
+    await dialog.getByRole("button", { name: isZip ? "Download ZIP" : "Download HTML", exact: true }).click();
     const download = await pendingDownload;
     const filename = download.suggestedFilename();
-    const zipPath = join(output, `${includeExtras ? "extras" : "minimal"}-${filename}`);
-    await download.saveAs(zipPath);
-    await page.getByText(`Download started: ${filename}`, { exact: true }).waitFor();
+    assert.equal(filename, isZip ? "Offline proof.zip" : "Offline proof.html");
+    const downloadPath = join(output, `${variant}-${filename}`);
+    await download.saveAs(downloadPath);
+    await page.getByText(`Download started: ${filename}`, { exact: true }).first().waitFor();
     await dialog.waitFor({ state: "hidden" });
-    const zip = await JSZip.loadAsync(await readFile(zipPath));
-    assert.deepEqual(Object.keys(zip.files).sort(), includeExtras
-      ? ["README.html", "index.html", "source.inkpad"] : ["index.html"]);
-    if (includeExtras) {
-      assert.match(await zip.file("README.html").async("string"), /source\.inkpad/);
-      const source = await JSZip.loadAsync(await zip.file("source.inkpad").async("uint8array"));
-      assert.ok(Object.keys(source.files).some(name => name.endsWith(".ink")));
+
+    let htmlPath = downloadPath;
+    if (isZip) {
+      const zip = await JSZip.loadAsync(await readFile(downloadPath));
+      assert.deepEqual(Object.keys(zip.files).sort(), [
+        ...(includeGuide ? ["README.html"] : []),
+        "index.html",
+        ...(includeSource ? ["source.inkpad"] : []),
+      ]);
+      if (includeGuide && includeSource) {
+        assert.match(await zip.file("README.html").async("string"), /source\.inkpad/);
+      }
+      if (includeSource) {
+        const project = await JSZip.loadAsync(await zip.file("source.inkpad").async("uint8array"));
+        assert.ok(Object.keys(project.files).some(name => name.endsWith(".ink")));
+      }
+      htmlPath = join(output, `${variant}-index.html`);
+      await writeFile(htmlPath, await zip.file("index.html").async("string"));
     }
-    const htmlPath = join(output, `${includeExtras ? "extras" : "minimal"}-index.html`);
-    await writeFile(htmlPath, await zip.file("index.html").async("string"));
     const offline = await browser.newContext({ offline: true });
     const player = await offline.newPage();
     const errors = [];
@@ -77,7 +106,7 @@ try {
     await player.locator("#choices .choice").filter({ hasText: /^Stay outside$/ }).click();
     await player.getByText("Outside in the rain.", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
-    await player.screenshot({ path: join(output, `${includeExtras ? "extras" : "minimal"}-offline.png`) });
+    await player.screenshot({ path: join(output, `${variant}-offline.png`) });
     await offline.close();
   }
   const run = page.getByTestId("top-menu").getByRole("button", { name: "Run story", exact: true });
@@ -241,7 +270,7 @@ try {
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "hidden" });
   }
-  console.log(`Verified export failure/retry, ZIP contents, offline playback, title visibility, panel actions, and theme contrast. Artifacts: ${output}`);
+  console.log(`Verified export failure/retry, HTML and ZIP downloads, offline playback, title visibility, panel actions, and theme contrast. Artifacts: ${output}`);
 } finally {
   await browser.close();
 }

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { HtmlExportOptions, StoryHtmlExportResult } from "./html-export-options";
+import type { HtmlExportFormat, HtmlExportOptions, StoryHtmlExportResult } from "./html-export-options";
 import type { InkCompileInput } from "@/types/worker-messages";
 import { trackExportClicked } from "@/lib/analytics";
 import { compileInkScript } from "@/lib/ink-compiler";
@@ -54,7 +54,10 @@ export function useStoryExport({ getSnapshot, onError }: UseStoryExportOptions) 
     }
   }, [getSnapshot, onError]);
 
-  const exportHtml = useCallback(async (htmlOptions: HtmlExportOptions): Promise<StoryHtmlExportResult> => {
+  const exportHtml = useCallback(async (
+    htmlOptions: HtmlExportOptions,
+    format?: HtmlExportFormat,
+  ): Promise<StoryHtmlExportResult> => {
     setIsExporting(true);
     try {
       const snapshot = getSnapshot();
@@ -68,7 +71,7 @@ export function useStoryExport({ getSnapshot, onError }: UseStoryExportOptions) 
         filename: snapshot.filename,
         compileStory: compileInkScript,
         createSourceBundle: snapshot.createSourceBundle,
-      });
+      }, format);
       return { ok: true, ...exported };
     } catch (error) {
       onError?.("Failed to export HTML", error);

@@ -73,7 +73,7 @@ describe("useStoryExport HTML result", () => {
 
     let exportResult;
     await act(async () => {
-      const exportPromise = result.current.exportHtml({ ...htmlOptions, includeSource: true });
+      const exportPromise = result.current.exportHtml({ ...htmlOptions, includeSource: true }, "zip");
       snapshot = updatedSnapshot;
       await vi.waitFor(() => expect(compileInkScript).toHaveBeenCalledWith(originalSnapshot.compileInput));
       finishCompile({

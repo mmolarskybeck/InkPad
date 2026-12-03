@@ -11,6 +11,7 @@ export const HTML_EXPORT_FONTS = ["sans", "serif", "mono"] as const;
 
 export type HtmlExportTheme = ThemeName;
 export type HtmlExportFont = (typeof HTML_EXPORT_FONTS)[number];
+export type HtmlExportFormat = "html" | "zip";
 
 export interface HtmlExportOptions {
   title: string;
@@ -23,6 +24,7 @@ export interface HtmlExportOptions {
 }
 
 export interface HtmlExportRequest extends HtmlExportOptions {
+  format: HtmlExportFormat;
   rememberChoices: boolean;
 }
 
@@ -33,6 +35,6 @@ export type StoryHtmlExportResult =
 export const DEFAULT_HTML_EXPORT_APPEARANCE = {
   theme: "light",
   font: "serif",
-  includeReadme: true,
+  includeReadme: false,
   includeSource: false,
 } satisfies Pick<HtmlExportOptions, "theme" | "font" | "includeReadme" | "includeSource">;
