@@ -402,6 +402,15 @@ export default function Editor() {
   // loads another save (resets undo history/diagnostics), but NOT when the open
   // file is merely renamed — a rename keeps the same buffer.
   const [editorBufferKey, setEditorBufferKey] = useState(0);
+  const editorDocumentId = `${currentProject.id}:${editorBufferKey}`;
+  const [editingLine, setEditingLine] = useState<{ documentId: string; fileId: string; line: number } | null>(null);
+  const handleEditingLineChange = useCallback((line: number | null) => {
+    setEditingLine((previous) => {
+      if (line === null) return null;
+      if (previous?.documentId === editorDocumentId && previous.fileId === activeFileId && previous.line === line) return previous;
+      return { documentId: editorDocumentId, fileId: activeFileId, line };
+    });
+  }, [activeFileId, editorDocumentId]);
   // Set false for one editor remount so an inline file rename keeps focus instead of the editor.
   const editorAutoFocusRef = useRef(true);
   // The localStorage key the current project was last saved under. When naming
@@ -514,6 +523,7 @@ export default function Editor() {
     runtimeState,
     errors,
     variables,
+    variablesStale,
     isRunning,
     compileStatus,
     hasCompileResult,
@@ -531,7 +541,7 @@ export default function Editor() {
     restoreNotice,
     restoreNoticeKnot,
     dismissRestoreNotice,
-    stopStory,
+    resetProjectStory,
   } = useInkStory();
 
   // The live compiler only echoes edits while the preview is on screen.
@@ -652,9 +662,9 @@ export default function Editor() {
     setActiveFileId(project.entryFile);
     setEditorBufferKey((key) => key + 1);
     setIsProjectFilesCollapsed(Object.keys(project.files).length <= 1);
-    stopStory();
+    resetProjectStory();
     compileLive(projectToCompileInput(project));
-  }, [activateSnapshot, cancelPendingRecoveryDraft, compileLive, stopStory]);
+  }, [activateSnapshot, cancelPendingRecoveryDraft, compileLive, resetProjectStory]);
 
   const discardRecoveryDraft = useCallback(() => {
     cancelPendingRecoveryDraft();
@@ -931,7 +941,9 @@ export default function Editor() {
   runEditorContextRef.current = { projectId: currentProject.id, activeFileId, goToCompileError };
 
   const handleRun = useCallback(async () => {
-    // Use the editor's value as source of truth and do immediate compile
+    setEditingLine(null);
+    // Publish any buffered edit before taking the compile's source revision.
+    editorRef.current?.flushChanges();
     const projectToCompile = getLiveProject();
     const sourceToCompile = getProjectFileSource(projectToCompile, activeFileId);
     const compileInput = projectToCompileInput(projectToCompile);
@@ -1398,7 +1410,7 @@ export default function Editor() {
       projectSymbols.filter((symbol) => symbol.kind === "knot").map((symbol) => symbol.name),
     ))
   ), [projectSymbols]);
-  const editorDiagnostics = useMemo<EditorDiagnostic[]>(() => ([
+  const allEditorDiagnostics = useMemo<EditorDiagnostic[]>(() => ([
     ...errors.map((error) => adaptCompilerDiagnostic({
       ...error,
       source: "inkjs" as const,
@@ -1406,9 +1418,17 @@ export default function Editor() {
     })),
     ...inkpadDiagnostics,
   ]), [currentProject.entryFile, errors, inkpadDiagnostics]);
-  const compileErrors = errors.filter(e => e.type === "error");
+  const editorDiagnostics = useMemo(() => {
+    if (editingLine?.documentId !== editorDocumentId || editingLine.fileId !== activeFileId) return allEditorDiagnostics;
+    return allEditorDiagnostics.filter((diagnostic) =>
+      diagnostic.fileId !== editingLine.fileId || getEditorDiagnosticLine(diagnostic) !== editingLine.line,
+    );
+  }, [activeFileId, allEditorDiagnostics, editingLine, editorDocumentId]);
+  const hasDeferredDiagnostics = editorDiagnostics.length < allEditorDiagnostics.length;
+  const compilerDiagnostics = editorDiagnostics.filter(e => e.source === "inkjs");
+  const compileErrors = compilerDiagnostics.filter(e => e.type === "error");
   const errorCount = compileErrors.length;
-  const warningCount = errors.filter(e => e.type === "warning").length;
+  const warningCount = compilerDiagnostics.filter(e => e.type === "warning").length;
   const selectedErrorIndex = selectedCompileError?.projectId === currentProject.id
     ? compileErrors.findIndex((error) => (
       (error.fileId ?? currentProject.entryFile) === selectedCompileError.fileId
@@ -1617,6 +1637,7 @@ export default function Editor() {
             value={activeSource}
             onChange={handleSourceChange}
             onEditCommit={commitLiveCompile}
+            onEditingLineChange={handleEditingLineChange}
             onControlStateChange={setEditorControlState}
             errors={editorDiagnostics}
             symbols={projectSymbols}
@@ -1624,7 +1645,7 @@ export default function Editor() {
             onNavigateToSymbol={handleNavigateToSymbol}
             snippets={snippetLibrary.snippets}
             fileId={activeFileId}
-            documentId={`${currentProject.id}:${editorBufferKey}`}
+            documentId={editorDocumentId}
             fileName={activeFileId}
             isMobileLayout={isMobile}
             autoFocus={editorAutoFocusRef.current}
@@ -1671,7 +1692,8 @@ export default function Editor() {
       storyTypeface={effectiveStoryTypeface}
       metadata={storyMetadata}
       sessionKey={storySessionKey}
-      hasErrors={compileStatus === "error"}
+      hasErrors={compileStatus === "error" && errorCount > 0}
+      isStale={variablesStale}
       errorCount={errorCount}
       onViewProblems={isProblemsVisible ? undefined : () => {
         showProblems();
@@ -1691,6 +1713,7 @@ export default function Editor() {
       errors={editorDiagnostics}
       compileStatus={compileStatus}
       pending={analysisPending}
+      hasDeferredDiagnostics={hasDeferredDiagnostics}
       onErrorClick={handleErrorClick}
     />
   );
@@ -1700,6 +1723,7 @@ export default function Editor() {
       errors={editorDiagnostics}
       compileStatus={compileStatus}
       pending={analysisPending}
+      hasDeferredDiagnostics={hasDeferredDiagnostics}
       onErrorClick={handleErrorClick}
       showHeader={false}
       showCompactStatus={false}
@@ -1711,13 +1735,14 @@ export default function Editor() {
       errors={editorDiagnostics}
       compileStatus={compileStatus}
       pending={analysisPending}
+      hasDeferredDiagnostics={hasDeferredDiagnostics}
       onErrorClick={handleErrorClick}
       showHeader={false}
     />
   );
 
-  const variablesPane = <VariableInspector variables={variables} pending={analysisPending} compileFailed={compileStatus === "error"} />;
-  const compactVariablesPane = <VariableInspector variables={variables} showHeader={false} pending={analysisPending} compileFailed={compileStatus === "error"} />;
+  const variablesPane = <VariableInspector variables={variables} pending={analysisPending} isStale={variablesStale} hasErrors={errorCount > 0} />;
+  const compactVariablesPane = <VariableInspector variables={variables} showHeader={false} pending={analysisPending} isStale={variablesStale} hasErrors={errorCount > 0} />;
 
 
   useEffect(() => {
@@ -2102,7 +2127,7 @@ export default function Editor() {
         mobileVariablesPane={compactVariablesPane}
         errorCount={errorCount}
         warningCount={warningCount}
-        variableCount={analysisPending || compileStatus === "error" ? null : variables.length}
+        variableCount={analysisPending || (variablesStale && variables.length === 0) ? null : variables.length}
         showVariablesInspector={preferences.showVariablesInspector}
         onHideSidePanelTab={handleHideSidePanelTab}
         onCreateCustomSnippet={handleCreateCustomSnippet}

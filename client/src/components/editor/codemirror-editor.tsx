@@ -7,7 +7,7 @@ import {
   forwardRef,
   type ReactNode,
 } from "react";
-import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
 import {
   defaultKeymap,
   history,
@@ -86,6 +86,8 @@ export interface CodeMirrorEditorProps {
   onChange: (value: string) => void;
   /** Fired on commit-like moments. Doc-changing signals flush `onChange` first. */
   onEditCommit?: (signal: EditCommitSignal) => void;
+  /** The line being edited, or null once the writer commits it. */
+  onEditingLineChange?: (line: number | null) => void;
   onControlStateChange?: (state: CodeMirrorEditorControlState) => void;
   errors: EditorDiagnostic[];
   symbols?: InkSymbol[];
@@ -400,19 +402,18 @@ function createThemeExtension(fontSize: number, isDark: boolean, isMobileLayout:
   }, { dark: isDark });
 }
 
-/** Classify a single typed character as a commit signal, or null for anything else. */
+/** Recognize a typed commit, including a newline with automatic indentation. */
 function typedCommitSignal(update: ViewUpdate): EditCommitSignal | null {
-  let inserted: string | null = null;
+  let inserted = "";
   let edits = 0;
   update.changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
     edits += 1;
     inserted = text.toString();
   });
-  if (edits !== 1 || inserted === null || (inserted as string).length !== 1) return null;
-  const ch = inserted as string;
-  if (ch === " ") return "space";
-  if (ch === "\n") return "newline";
-  if (ch === "." || ch === "!" || ch === "?") return "punctuation";
+  if (edits !== 1) return null;
+  if (inserted === " ") return "space";
+  if (/^\n[ \t]*$/.test(inserted)) return "newline";
+  if (inserted === "." || inserted === "!" || inserted === "?") return "punctuation";
   return null;
 }
 
@@ -443,6 +444,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
   value,
   onChange,
   onEditCommit,
+  onEditingLineChange,
   onControlStateChange,
   errors,
   symbols = [],
@@ -476,7 +478,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
   const lastSyncedDocumentIdRef = useRef(documentId);
   const onChangeRef = useRef(onChange);
   const onEditCommitRef = useRef(onEditCommit);
-  const lastHeadLineRef = useRef<number | null>(null);
+  const onEditingLineChangeRef = useRef(onEditingLineChange);
   const onControlStateChangeRef = useRef(onControlStateChange);
   const errorsRef = useRef(errors);
   const symbolsRef = useRef(symbols);
@@ -511,6 +513,9 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
   useEffect(() => {
     onEditCommitRef.current = onEditCommit;
   }, [onEditCommit]);
+  useEffect(() => {
+    onEditingLineChangeRef.current = onEditingLineChange;
+  }, [onEditingLineChange]);
 
   useEffect(() => {
     onControlStateChangeRef.current = onControlStateChange;
@@ -685,8 +690,18 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     EditorView.updateListener.of((update) => {
       if (!update.docChanged && !update.selectionSet && !update.transactions.length) return;
       updateControlState(update.view);
+      const lineChanged = update.state.doc.lineAt(update.state.selection.main.head).number
+        !== update.startState.doc.lineAt(update.startState.selection.main.head).number;
       if (update.docChanged && !syncingRef.current) {
-        const signal = typedCommitSignal(update);
+        // Enter between paired brackets can insert two lines at once.
+        const enteredNewline = lineChanged && update.transactions.some(
+          (transaction) => transaction.annotation(Transaction.userEvent) === "input",
+        );
+        const signal = enteredNewline ? "newline" : typedCommitSignal(update);
+        if (update.view.hasFocus) {
+          const line = update.state.doc.lineAt(update.state.selection.main.head).number;
+          onEditingLineChangeRef.current?.(signal === "newline" ? null : line);
+        }
         if (signal) {
           emitChangeNow();
           onEditCommitRef.current?.(signal);
@@ -694,20 +709,17 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           scheduleChangeEmit();
         }
       }
-      if (update.selectionSet) {
-        const line = update.state.doc.lineAt(update.state.selection.main.head).number;
-        const previous = lastHeadLineRef.current;
-        lastHeadLineRef.current = line;
-        if (previous !== null && previous !== line && !update.docChanged) {
-          emitChangeNow();
-          onEditCommitRef.current?.("line-change");
-        }
+      if (update.selectionSet && lineChanged && !update.docChanged) {
+        onEditingLineChangeRef.current?.(null);
+        emitChangeNow();
+        onEditCommitRef.current?.("line-change");
       }
     }),
     EditorView.domEventHandlers({
       focus: () => { if (isMobileLayout) setMobileZoomLocked(true); },
       blur: () => {
         if (isMobileLayout) setMobileZoomLocked(false);
+        onEditingLineChangeRef.current?.(null);
         emitChangeNow();
         onEditCommitRef.current?.("blur");
       },
@@ -751,6 +763,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     if (!view) return;
 
     syncingRef.current = true;
+    onEditingLineChangeRef.current?.(null);
     if (options.history === "reset") {
       view.setState(createState(nextValue, options.selection));
       view.dispatch(setDiagnostics(
@@ -944,6 +957,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     if (!isMobileLayout && autoFocus) view.focus();
 
     return () => {
+      onEditingLineChangeRef.current?.(null);
       emitChangeNow();
       clearChangeEmitTimer();
       if (flashTimerRef.current) {

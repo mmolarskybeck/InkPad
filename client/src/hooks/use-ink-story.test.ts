@@ -771,6 +771,30 @@ Start
     expect(result.current.variables).toContainEqual(
       expect.objectContaining({ name: "score", value: 5 })
     );
+
+    vi.mocked(compileInkScript).mockResolvedValue({
+      requestId: "request-id",
+      runtimeStory: null,
+      errors: [{ line: 1, message: "boom", type: "error" }],
+      knots: [],
+    });
+    await liveCompile(result, "Broken edit");
+    expect(result.current.variablesStale).toBe(true);
+    expect(result.current.variables).toContainEqual(
+      expect.objectContaining({ name: "score", value: 5 })
+    );
+
+    mockCompile("No variables here\n-> END");
+    await liveCompile(result, "No variables here\n-> END");
+    expect(result.current.variablesStale).toBe(false);
+    expect(result.current.variables).toEqual([]);
+
+    mockCompile(varSource);
+    await liveCompile(result, varSource);
+    expect(result.current.variables).not.toEqual([]);
+    act(() => result.current.resetProjectStory());
+    expect(result.current.variables).toEqual([]);
+    expect(result.current.variablesStale).toBe(false);
   });
 });
 
@@ -779,9 +803,12 @@ describe("useInkStory live compile scheduling", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
+    let nextRequest = 0;
+    vi.mocked(createCompilerRequestId).mockImplementation(() => `request-${++nextRequest}`);
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.mocked(createCompilerRequestId).mockReturnValue("request-id");
   });
 
   function deferredCompile() {
@@ -922,6 +949,27 @@ describe("useInkStory live compile scheduling", () => {
     expect(result.current.isCompiling).toBe(false);
   });
 
+  it("skips superseded diagnostics and queued sources while the latest edit is still debouncing", async () => {
+    const pending = deferredCompile();
+    const { result } = renderHook(() => useInkStory());
+
+    act(() => result.current.compileInitial(() => "->"));
+    act(() => result.current.compileLive("-> "));
+    act(() => result.current.commitLiveCompile("space"));
+    act(() => result.current.compileLive("-> nowhere_knot"));
+
+    act(() => pending[0].resolve());
+    await flush();
+    expect(result.current.hasCompileResult).toBe(false);
+    expect(pending).toHaveLength(1);
+
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(compileInkScript).toHaveBeenLastCalledWith("-> nowhere_knot", expect.any(String));
+    act(() => pending[1].resolve());
+    await flush();
+    expect(result.current.hasCompileResult).toBe(true);
+  });
+
   it("never shows Compiling for a quick compile, and shows it once for a slow one", async () => {
     const pending = deferredCompile();
     const { result } = renderHook(() => useInkStory());
@@ -946,6 +994,28 @@ describe("useInkStory live compile scheduling", () => {
     expect(result.current.compileStatus).toBe("compiling");
     act(() => pending[1].resolve());
     await flush();
+    expect(result.current.compileStatus).toBe("success");
+  });
+
+  it("restores the settled status when a superseded compile finishes before the next idle compile", async () => {
+    const pending = deferredCompile();
+    const { result } = renderHook(() => useInkStory());
+
+    act(() => result.current.compileInitial(() => "Initial"));
+    act(() => pending[0].resolve());
+    await flush();
+    expect(result.current.compileStatus).toBe("success");
+
+    act(() => result.current.compileLive("Slow"));
+    act(() => result.current.commitLiveCompile("space"));
+    await act(async () => { vi.advanceTimersByTime(160); });
+    expect(result.current.compileStatus).toBe("compiling");
+
+    act(() => result.current.compileLive("New edit"));
+    act(() => pending[1].resolve());
+    await flush();
+    expect(pending).toHaveLength(2);
+    expect(result.current.isCompiling).toBe(false);
     expect(result.current.compileStatus).toBe("success");
   });
 

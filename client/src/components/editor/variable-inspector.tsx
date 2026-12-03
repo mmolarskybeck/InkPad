@@ -10,7 +10,8 @@ interface InkVariable {
 interface VariableInspectorProps {
   variables: InkVariable[];
   showHeader?: boolean;
-  compileFailed?: boolean;
+  isStale?: boolean;
+  hasErrors?: boolean;
   /** True before the first compile result: an empty list is not yet "No variables declared". */
   pending?: boolean;
 }
@@ -86,7 +87,15 @@ function getValueClass(type: string): string {
   }
 }
 
-export function VariableInspector({ variables, showHeader = true, compileFailed = false, pending = false }: VariableInspectorProps) {
+export function VariableInspector({ variables, showHeader = true, isStale = false, hasErrors = false, pending = false }: VariableInspectorProps) {
+  const showError = isStale && hasErrors;
+  const emptyMessage = showError
+    ? "Unavailable until errors are fixed"
+    : pending
+      ? "Checking variables…"
+      : isStale
+        ? "Waiting for a successful compile"
+        : "No variables declared";
   return (
     <div className="flex flex-col h-full">
       {showHeader && (
@@ -100,10 +109,15 @@ export function VariableInspector({ variables, showHeader = true, compileFailed 
       )}
 
       <div className="flex-1 overflow-auto bg-editor-bg">
+        {isStale && variables.length > 0 && (
+          <p role="status" className="border-b border-border-color px-4 py-2 text-[0.75rem] text-text-secondary">
+            From the last successful compile
+          </p>
+        )}
         {variables.length === 0 ? (
           <div className="flex h-full min-h-[6rem] items-center justify-center gap-2 p-4 text-center text-[0.875rem] text-text-secondary">
-            {compileFailed && <XCircle className="h-4 w-4 shrink-0 text-error" aria-hidden="true" />}
-            {pending ? "Checking variables…" : compileFailed ? "Unavailable until errors are fixed" : "No variables declared"}
+            {showError && <XCircle className="h-4 w-4 shrink-0 text-error" aria-hidden="true" />}
+            {emptyMessage}
           </div>
         ) : (
           <dl

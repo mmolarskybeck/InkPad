@@ -48,6 +48,7 @@ interface StoryPreviewProps {
   onRun?: () => void;
   onRestart?: () => void;
   hasErrors?: boolean;
+  isStale?: boolean;
   errorCount?: number;
   onViewProblems?: () => void;
 }
@@ -147,6 +148,7 @@ export function StoryPreview({
   metadata,
   sessionKey = 0,
   hasErrors = false,
+  isStale = hasErrors,
   errorCount = 0,
   onViewProblems,
   onMakeChoice,
@@ -285,13 +287,16 @@ export function StoryPreview({
         </div>
       ) : null}
 
-      {hasErrors && runtimeState ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border-color bg-[color-mix(in_srgb,var(--error)_9%,var(--editor-bg))] px-3 py-2 text-[0.8125rem] leading-snug text-text-emphasis sm:px-4">
+      {isStale && runtimeState ? (
+        <div className={`flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border-color px-3 py-2 text-[0.8125rem] leading-snug text-text-emphasis sm:px-4 ${hasErrors ? "bg-[color-mix(in_srgb,var(--error)_9%,var(--editor-bg))]" : "bg-panel-bg"}`}>
           <span role="status" className="flex items-start gap-2">
-            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-error" aria-hidden="true" />
-            <span><strong className="font-semibold">{errorCount === 1 ? "1 compile error." : `${errorCount} compile errors.`}</strong> Showing the last successful run.</span>
+            {hasErrors && <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-error" aria-hidden="true" />}
+            <span>
+              {hasErrors && <strong className="font-semibold">{errorCount === 1 ? "1 compile error." : `${errorCount} compile errors.`} </strong>}
+              Showing the last successful run.
+            </span>
           </span>
-          {onViewProblems ? (
+          {hasErrors && onViewProblems ? (
             <Button type="button" variant="link" onClick={onViewProblems} className="h-auto shrink-0 p-0 text-[0.8125rem] font-medium text-accent-blue underline underline-offset-2">
               View problems
             </Button>

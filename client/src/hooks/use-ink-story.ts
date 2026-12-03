@@ -89,7 +89,9 @@ export function useInkStory() {
   const [variableNames, setVariableNames] = useState<string[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [isCompiling, setIsCompiling] = useState(false);
-  const [compileStatus, setCompileStatus] = useState<CompileStatus>('idle');
+  const [settledCompileStatus, setSettledCompileStatus] = useState<Exclude<CompileStatus, 'compiling'>>('idle');
+  const [showCompiling, setShowCompiling] = useState(false);
+  const compileStatus: CompileStatus = showCompiling ? 'compiling' : settledCompileStatus;
   /** False until the first compile result lands, so panels can show "checking" instead of an empty result. */
   const [hasCompileResult, setHasCompileResult] = useState(false);
   const [parsedGlobalTags, setParsedGlobalTags] = useState<ParsedGlobalTags>(() => parseGlobalTags([]));
@@ -101,6 +103,7 @@ export function useInkStory() {
   const latestCompiledStoryJsonRef = useRef<string | null>(null);
   const activeRuntimeStoryJsonRef = useRef<string | null>(null);
   const latestCompileRequestId = useRef<string | null>(null);
+  const sourceRevisionRef = useRef(0);
   const draftRef = useRef<SessionDraft>(createDraft());
   const variableNamesRef = useRef<string[]>([]);
   const isRunningRef = useRef(false);
@@ -239,7 +242,7 @@ export function useInkStory() {
     const hasCompilerError = result.errors.some((error) => error.type === 'error');
     const hasWarning = tagWarnings.length > 0
       || result.errors.some((error) => error.type === 'warning');
-    setCompileStatus(
+    setSettledCompileStatus(
       hasCompilerError
         ? 'error'
         : hasWarning
@@ -264,13 +267,9 @@ export function useInkStory() {
         restoreRunningSession(result.compiledJson, result.runtimeStory, names);
       }
     } else {
-      // Clear stale compile-derived state if compilation failed.
-      // The running preview session (if any) is left untouched.
+      // The preview and its last known variables remain available on errors.
       setLatestCompiledRuntimeStory(null);
       latestCompiledStoryJsonRef.current = null;
-      setVariables([]);
-      variableNamesRef.current = [];
-      setVariableNames([]);
     }
   }, [restoreRunningSession, updateVariablesFromCompiledJson]);
 
@@ -298,7 +297,7 @@ export function useInkStory() {
     statusTimerRef.current = setTimeout(() => {
       statusTimerRef.current = null;
       if (requestId === latestCompileRequestId.current && inFlightRef.current) {
-        setCompileStatus('compiling');
+        setShowCompiling(true);
       }
     }, COMPILING_STATUS_DELAY_MS);
   }, [clearStatusTimer]);
@@ -309,32 +308,33 @@ export function useInkStory() {
     showStatusImmediately: boolean,
   ): Promise<InkCompileResult | null> => {
     const requestId = createCompilerRequestId();
+    const sourceRevision = sourceRevisionRef.current;
     latestCompileRequestId.current = requestId;
     inFlightRef.current = true;
     setIsCompiling(true);
     if (showStatusImmediately) {
       clearStatusTimer();
-      setCompileStatus('compiling');
+      setShowCompiling(true);
     } else {
       armCompilingStatus(requestId);
     }
 
-    let result: InkCompileResult | null = null;
     try {
-      result = await compileInkScript(inkSource, requestId);
+      const result = await compileInkScript(inkSource, requestId);
+      if (requestId !== latestCompileRequestId.current || result.requestId !== requestId
+        || sourceRevision !== sourceRevisionRef.current) {
+        return null;
+      }
+      applyCompileResult(result, getEntrySource(inkSource), options);
+      return result;
     } finally {
       if (requestId === latestCompileRequestId.current) {
         inFlightRef.current = false;
         clearStatusTimer();
+        setIsCompiling(false);
+        setShowCompiling(false);
       }
     }
-
-    if (requestId !== latestCompileRequestId.current || result.requestId !== requestId) {
-      return null;
-    }
-    applyCompileResult(result, getEntrySource(inkSource), options);
-    setIsCompiling(false);
-    return result;
   }, [applyCompileResult, armCompilingStatus, clearStatusTimer]);
 
   const startLiveCompile = useCallback(async (inkSource: CompileSource) => {
@@ -361,6 +361,10 @@ export function useInkStory() {
 
   const compileLive = useCallback((inkSource: CompileSource) => {
     compileRequestedRef.current = true;
+    // New edits supersede dispatched and queued sources even before the idle
+    // timer releases the replacement request.
+    sourceRevisionRef.current++;
+    liveWaitingRef.current = null;
     clearLiveTimer();
     livePendingSourceRef.current = inkSource;
     liveTimerRef.current = setTimeout(() => {
@@ -425,6 +429,20 @@ export function useInkStory() {
     setRunning(false);
     setRuntimeState(null);
   }, [resetRoute, setRunning]);
+
+  const resetProjectStory = useCallback(() => {
+    stopStory();
+    setLatestCompiledRuntimeStory(null);
+    latestCompiledStoryJsonRef.current = null;
+    setVariables([]);
+    variableNamesRef.current = [];
+    setVariableNames([]);
+    setErrors([]);
+    setKnots([]);
+    setHasCompileResult(false);
+    setSettledCompileStatus('idle');
+    setShowCompiling(false);
+  }, [stopStory]);
 
   const runStory = useCallback((runtimeStoryToRun?: Story) => {
     let activeRuntimeStory = runtimeStoryToRun || latestCompiledRuntimeStory;
@@ -580,6 +598,7 @@ export function useInkStory() {
     runtimeState,
     errors,
     variables,
+    variablesStale: hasCompileResult && latestCompiledRuntimeStory === null,
     knots,
     isRunning,
     isCompiling,
@@ -591,6 +610,7 @@ export function useInkStory() {
     dismissRestoreNotice,
     runStory,
     restartStory,
+    resetProjectStory,
     stopStory,
     makeChoice,
     stepBack,

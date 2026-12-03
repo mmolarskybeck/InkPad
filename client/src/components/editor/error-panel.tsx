@@ -13,6 +13,7 @@ interface ErrorPanelProps {
   compileStatus: CompileStatus;
   /** True before the first compile result: an empty list is not yet "No problems". */
   pending?: boolean;
+  hasDeferredDiagnostics?: boolean;
   onErrorClick: (error: EditorDiagnostic) => void;
   showHeader?: boolean;
   showCompactStatus?: boolean;
@@ -57,6 +58,7 @@ export function ErrorPanel({
   errors,
   compileStatus,
   pending = false,
+  hasDeferredDiagnostics = false,
   onErrorClick,
   showHeader = true,
   showCompactStatus = true,
@@ -104,6 +106,10 @@ export function ErrorPanel({
         {errors.length === 0 && pending ? (
           <div className="flex h-full min-h-[6rem] items-center justify-center gap-2 p-4 text-[0.875rem] text-text-secondary" role="status">
             Checking for problems…
+          </div>
+        ) : errors.length === 0 && hasDeferredDiagnostics ? (
+          <div className="flex h-full min-h-[6rem] items-center justify-center p-4 text-[0.875rem] text-text-secondary">
+            Editing…
           </div>
         ) : errors.length === 0 ? (
           <div className="flex h-full min-h-[6rem] items-center justify-center gap-2 p-4 text-[0.875rem] text-text-secondary">
