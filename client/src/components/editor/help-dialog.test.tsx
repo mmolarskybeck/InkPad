@@ -84,10 +84,13 @@ describe("HelpDialog", () => {
     const props = renderHelp({ isTutorialOpen: true, hasTutorial: true });
     expect(screen.queryByRole("button", { name: "Open tutorial" })).not.toBeInTheDocument();
 
+    expect(screen.getByRole("heading", { name: "Help" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Reset tutorial…" }));
     expect(screen.getByText(/Your edits to it will be lost/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(props.onResetTutorial).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reset tutorial…" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Reset tutorial…" }));
     await user.click(screen.getByRole("button", { name: "Reset tutorial" }));
