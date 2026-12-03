@@ -78,7 +78,7 @@ The files writers work with are `.ink` source (portable to other ink tools), `.i
 
 - **What exists:** the live app at https://inkpad.moretta.dev and the landing page at https://moretta.dev/inkpad.
 - **No testimonials, usage numbers, user quotes or press yet.** Future work must not invent any of these or suggest they exist.
-- **The bundled sample story was not written by the InkPad author.** Don't present it as their writing or as InkPad's own teaching material. A story written to teach ink is planned but doesn't exist yet.
+- **The bundled story is a tutorial written for InkPad** (*The Last Train*, `client/src/data/tutorial-story.ink`). It replaced an earlier sample that wasn't written by the InkPad author. It teaches ink basics through TRY comments, and Help can reopen or reset it.
 
 ## Product Principles
 

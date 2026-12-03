@@ -54,12 +54,6 @@ export function inkGoToDefinition(
           return goToDefinitionAt(view, view.state.selection.main.head, getSymbols, jump, getActiveFileId);
         },
       },
-      {
-        key: "Mod-Enter",
-        run(view) {
-          return goToDefinitionAt(view, view.state.selection.main.head, getSymbols, jump, getActiveFileId);
-        },
-      },
     ])),
   ];
 }

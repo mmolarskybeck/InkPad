@@ -16,7 +16,7 @@ Open the live web app:
 
 **[https://inkpad.moretta.dev](https://inkpad.moretta.dev/)**
 
-Start with the included sample story, write your own, or import an existing `.ink` file or `.inkpad` project bundle.
+Start with the built-in tutorial story, *The Last Train*, write your own, or import an existing `.ink` file or `.inkpad` project bundle.
 
 ## Features
 

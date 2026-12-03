@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { GITHUB_URL, ISSUES_URL, NOTICES_URL, PRIVACY_URL } from "@/lib/links";
 import { ExternalLink, FileText, Info, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  isAnalyticsEnabled,
   setAnalyticsEnabled,
   trackPrivacySettingsOpened,
+  useAnalyticsPreference,
 } from "@/lib/analytics";
 import { usePreferences } from "@/components/preferences-provider";
 import { Button } from "@/components/ui/button";
@@ -62,10 +63,6 @@ interface SettingsSheetProps {
   onStoryTypefaceChange: (font: HtmlExportFont) => void;
   onJumpToTagLine: (field: MetadataField) => void;
 }
-
-const GITHUB_URL = "https://github.com/mmolarskybeck/inkpad";
-const ISSUES_URL = `${GITHUB_URL}/issues/new/choose`;
-const NOTICES_URL = `${GITHUB_URL}/blob/main/THIRD_PARTY_NOTICES.md`;
 
 const PREVIEW_THEMES: ThemeName[] = ["light", "dark", "high-contrast", "sepia"];
 const STORY_TYPEFACES: Array<{ value: HtmlExportFont; label: string }> = [
@@ -638,7 +635,7 @@ export function SettingsSheet({
 }: SettingsSheetProps) {
   const { preferences, updatePreferences, resetPreferences } = usePreferences();
   const [isResetOpen, setIsResetOpen] = useState(false);
-  const [analyticsEnabled, setAnalyticsEnabledState] = useState(isAnalyticsEnabled);
+  const analyticsEnabled = useAnalyticsPreference() === true;
   const privacySectionRef = useRef<HTMLDivElement | null>(null);
   const privacyTrackedThisOpenRef = useRef(false);
 
@@ -659,12 +656,7 @@ export function SettingsSheet({
   const themeWarning = warnings.find((w) => w.field === "theme");
 
   useEffect(() => {
-    if (!open) {
-      privacyTrackedThisOpenRef.current = false;
-      return;
-    }
-
-    setAnalyticsEnabledState(isAnalyticsEnabled());
+    if (!open) privacyTrackedThisOpenRef.current = false;
   }, [open]);
 
   useEffect(() => {
@@ -688,11 +680,6 @@ export function SettingsSheet({
     observer.observe(privacySectionRef.current);
     return () => observer.disconnect();
   }, [open]);
-
-  const handleAnalyticsEnabledChange = (enabled: boolean) => {
-    setAnalyticsEnabled(enabled);
-    setAnalyticsEnabledState(enabled);
-  };
 
   const aboutLinks = [
     ["GitHub", GITHUB_URL],
@@ -938,7 +925,7 @@ export function SettingsSheet({
                         </span>
                       </div>
                       <p className="mt-0.5 text-[0.8125rem] text-text-secondary">
-                        Never includes story text or file names.
+                        Includes feature use and performance. Your story text and file names stay private.
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
@@ -946,10 +933,18 @@ export function SettingsSheet({
                         id="analytics-opt-out-switch"
                         checked={analyticsEnabled}
                         aria-labelledby="analytics-opt-out-label"
-                        onCheckedChange={handleAnalyticsEnabledChange}
+                        onCheckedChange={setAnalyticsEnabled}
                       />
                     </div>
                   </div>
+                  <a
+                    href={PRIVACY_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={cn(LINK_BUTTON_CLASS, "mt-2 inline-block text-[0.8125rem]")}
+                  >
+                    Privacy policy
+                  </a>
                 </Group>
               </div>
 

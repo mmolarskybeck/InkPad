@@ -1,5 +1,6 @@
 import { forwardRef, Suspense, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import type { SaveState } from "@/hooks/use-autosave";
+import { APP_SHORTCUTS } from "@/lib/app-shortcuts";
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
@@ -25,11 +26,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/kbd";
 import { toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
-import { Archive, ChevronDown, Clock, Copy, Download, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, Play, Settings, Menu, type LucideIcon } from "lucide-react";
+import { Archive, ChevronDown, CircleHelp, Clock, Copy, Download, PenTool, Upload, File, FilePlus2, FolderOpen, ListTree, Save, Play, Settings, Menu, type LucideIcon } from "lucide-react";
 import type { ShortcutKey } from "@/lib/keyboard-shortcuts";
 import { EditableTitle } from "@/components/ui/editable-title";
 import { getStoryExportActions, StoryExportMenu } from "./story-export-menu";
 import { SaveDetailsPopover } from "./save-details-popover";
+import { HelpDialog } from "./help-dialog";
 import { lazyDialog } from "./dialog-load-error";
 import type { StoredInkDocument } from "@/lib/file-operations";
 import { tryParseInkProject } from "@/lib/ink-project";
@@ -168,6 +170,10 @@ interface TopMenuProps {
   onTitleChange: (newTitle: string) => void;
   onRun: () => void;
   onOpenSettings: () => void;
+  isTutorialOpen: boolean;
+  hasTutorial: () => boolean;
+  onOpenTutorial: () => void;
+  onResetTutorial: () => void;
   onExportInk: () => void | Promise<void>;
   onExportProject?: () => void | Promise<void>;
   onExportProjectZip?: () => void | Promise<void>;
@@ -205,6 +211,10 @@ export function TopMenu({
   onTitleChange,
   onRun,
   onOpenSettings,
+  isTutorialOpen,
+  hasTutorial,
+  onOpenTutorial,
+  onResetTutorial,
   onExportInk,
   onExportProject,
   onExportProjectZip,
@@ -223,6 +233,10 @@ export function TopMenu({
   saveErrorMessage,
 }: TopMenuProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const desktopHelpRef = useRef<HTMLButtonElement>(null);
+  const mobileMenuRef = useRef<HTMLButtonElement>(null);
+  const openingHelpFromMenu = useRef(false);
   const [isMobileExportOpen, setIsMobileExportOpen] = useState(false);
   const [isMobileOpenOpen, setIsMobileOpenOpen] = useState(false);
   const [isHtmlExportOpen, setIsHtmlExportOpen] = useState(false);
@@ -285,7 +299,7 @@ export function TopMenu({
           <span className="text-[0.75rem] leading-snug text-text-secondary">.ink, .inkpad, or .zip</span>
         </div>
         <DropdownMenuShortcut className="mt-0.5 pl-2">
-          <Shortcut keys={["mod", "o"]} />
+          <Shortcut keys={APP_SHORTCUTS.open.keys} />
         </DropdownMenuShortcut>
       </DropdownMenuItem>
 
@@ -351,10 +365,10 @@ export function TopMenu({
               showLabel={showLabels}
               onClick={onNew}
               aria-label="New project"
-              aria-keyshortcuts={toAriaKeyShortcuts(["mod", "n"])}
+              aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.newProject.keys)}
             />
           </TooltipTrigger>
-          <TooltipContent side="bottom" shortcut={["mod", "n"]}>New project</TooltipContent>
+          <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.newProject.keys}>New project</TooltipContent>
         </Tooltip>
       );
     }
@@ -389,7 +403,7 @@ export function TopMenu({
             <File className="h-4 w-4" />
             New project
             <DropdownMenuShortcut>
-              <Shortcut keys={["mod", "n"]} />
+              <Shortcut keys={APP_SHORTCUTS.newProject.keys} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -436,7 +450,7 @@ export function TopMenu({
           {renderNewMenu()}
 
           <DropdownMenu>
-            <ToolbarTooltip enabled={!showLabels} label="Open" shortcut={["mod", "o"]}>
+            <ToolbarTooltip enabled={!showLabels} label="Open" shortcut={APP_SHORTCUTS.open.keys}>
               <DropdownMenuTrigger asChild>
                 <ToolbarActionButton icon={FolderOpen} label="Open" showLabel={showLabels} />
               </DropdownMenuTrigger>
@@ -445,7 +459,7 @@ export function TopMenu({
           </DropdownMenu>
 
           <DropdownMenu>
-            <ToolbarTooltip enabled={!showLabels} label="Save" shortcut={["mod", "s"]}>
+            <ToolbarTooltip enabled={!showLabels} label="Save" shortcut={APP_SHORTCUTS.save.keys}>
               <DropdownMenuTrigger asChild>
                 <ToolbarActionButton icon={Save} label="Save" showLabel={showLabels} />
               </DropdownMenuTrigger>
@@ -455,7 +469,7 @@ export function TopMenu({
                 <Save className="h-4 w-4" />
                 Save
                 <DropdownMenuShortcut>
-                  <Shortcut keys={["mod", "s"]} />
+                  <Shortcut keys={APP_SHORTCUTS.save.keys} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onDuplicateProject} className="cursor-pointer">
@@ -489,6 +503,16 @@ export function TopMenu({
             </TooltipTrigger>
             <TooltipContent side="bottom">Settings</TooltipContent>
           </Tooltip>
+          <ToolbarTooltip enabled label="Help">
+            <ToolbarActionButton
+              ref={desktopHelpRef}
+              icon={CircleHelp}
+              label="Help"
+              showLabel={false}
+              aria-haspopup="dialog"
+              onClick={() => setIsHelpOpen(true)}
+            />
+          </ToolbarTooltip>
         </div>
         )}
       </div>
@@ -568,7 +592,7 @@ export function TopMenu({
             <Button
               onClick={onRun}
               aria-label="Run story"
-              aria-keyshortcuts={toAriaKeyShortcuts(["mod", "enter"])}
+              aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.run.keys)}
               className={cn(
                 "h-8 bg-success text-[0.8125rem] font-semibold text-editor-bg hover:brightness-105",
                 showRunLabel ? "gap-1.5 px-3.5" : "w-8 p-0",
@@ -578,7 +602,7 @@ export function TopMenu({
               {showRunLabel ? "Run" : null}
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom" shortcut={["mod", "enter"]}>Compile and run story</TooltipContent>
+          <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.run.keys}>Compile and run story</TooltipContent>
         </Tooltip>
       </div>
       )}
@@ -606,6 +630,7 @@ export function TopMenu({
         >
           <SheetTrigger asChild>
             <Button
+              ref={mobileMenuRef}
               variant="ghost"
               size="sm"
               className="h-9 w-9 p-0 hover:bg-accent hover:text-accent-foreground"
@@ -616,6 +641,13 @@ export function TopMenu({
           </SheetTrigger>
           <SheetContent
             side="right"
+            onCloseAutoFocus={(event) => {
+              if (openingHelpFromMenu.current) {
+                event.preventDefault();
+                openingHelpFromMenu.current = false;
+                setIsHelpOpen(true);
+              }
+            }}
             className="flex w-[86vw] max-w-sm flex-col overflow-y-auto overscroll-contain touch-pan-y border-border-color bg-panel-bg p-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-text-primary"
           >
             <SheetHeader className="mb-1 space-y-0 pr-8">
@@ -623,7 +655,7 @@ export function TopMenu({
                 Menu
               </SheetTitle>
               <SheetDescription className="sr-only">
-                File, export, navigation, and settings actions.
+                File, export, navigation, settings, and help actions.
               </SheetDescription>
             </SheetHeader>
 
@@ -776,12 +808,43 @@ export function TopMenu({
                   <Settings className="h-4 w-4" />
                   Settings
                 </Button>
+                <SheetClose asChild>
+                  <Button
+                    variant="ghost"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      openingHelpFromMenu.current = true;
+                    }}
+                    className="justify-start gap-2"
+                  >
+                    <CircleHelp className="h-4 w-4" aria-hidden="true" />
+                    Help
+                  </Button>
+                </SheetClose>
               </div>
             </div>
           </SheetContent>
         </Sheet>
       </div>
       )}
+      <HelpDialog
+        open={isHelpOpen}
+        onOpenChange={setIsHelpOpen}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          (desktopHelpRef.current ?? mobileMenuRef.current)?.focus();
+        }}
+        isTutorialOpen={isTutorialOpen}
+        hasTutorial={isHelpOpen && hasTutorial()}
+        onOpenTutorial={() => {
+          setIsHelpOpen(false);
+          onOpenTutorial();
+        }}
+        onResetTutorial={() => {
+          setIsHelpOpen(false);
+          onResetTutorial();
+        }}
+      />
       {hasOpenedHtmlExport && (
       <Suspense fallback={null}>
       <LazyPlayableHtmlExportDialog

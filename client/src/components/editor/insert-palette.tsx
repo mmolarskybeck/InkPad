@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Pencil, Plus, SquarePlus, Trash2 } from "lucide-react";
+import { APP_SHORTCUTS } from "@/lib/app-shortcuts";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
@@ -337,14 +338,14 @@ export function InsertPalette({
               type="button"
               className="flex h-8 w-8 items-center justify-center rounded text-text-secondary transition-colors hover:bg-accent hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue data-[state=open]:bg-accent data-[state=open]:text-text-emphasis"
               aria-label="Insert snippet or syntax"
-              aria-keyshortcuts={toAriaKeyShortcuts(["mod", "shift", "i"])}
+              aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.insert.keys)}
             >
               <SquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
         {!open && (
-          <TooltipContent side="bottom" shortcut={["mod", "shift", "i"]}>
+          <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.insert.keys}>
             Insert snippet or syntax
           </TooltipContent>
         )}

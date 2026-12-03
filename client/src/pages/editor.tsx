@@ -47,6 +47,7 @@ import { useEditorDocumentActions } from "@/hooks/use-editor-document-actions";
 import { useSaveErrorToast } from "@/hooks/use-save-error-toast";
 import { toast } from "sonner";
 import { lazyDialog } from "@/components/editor/dialog-load-error";
+import { UsageStatsNotice } from "@/components/editor/usage-stats-notice";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMobileKeyboardViewport } from "@/hooks/use-mobile-keyboard-viewport";
 import { usePreferences } from "@/components/preferences-provider";
@@ -56,7 +57,8 @@ import type {
   CustomSnippet,
   CustomSnippetInput,
 } from "@/features/snippets/custom-snippets";
-import { SAMPLE_STORY } from "@/data/sample-story";
+import { createTutorialProject, createTutorialSettings } from "@/data/tutorial-story";
+import { isApplePlatform } from "@/lib/keyboard-shortcuts";
 import { FileOperations, type RecoveryDraft, type StoredInkDocument, type StoredStorySettings } from "@/lib/file-operations";
 import { projectSaveSnapshot, readEditorProject } from "@/lib/editor-project";
 import { getDisplayTitleFromFilename, getFilename, replaceFilenameExtension } from "@/lib/filename-utils";
@@ -83,6 +85,7 @@ import {
   trackPanelLayoutChanged,
   trackSnippetInserted,
   trackStoryRun,
+  useAnalyticsPreference,
   type AnalyticsMobileTab,
   type PanelLayout,
   type SnippetType,
@@ -368,8 +371,8 @@ function getStartupState(): StartupState {
   }
 
   return {
-    project: createSingleFileProject({ fileName: "story.ink", name: "Story", content: SAMPLE_STORY }),
-    settings: { title: "Story", author: "", previewMode: "transcript" },
+    project: createTutorialProject(),
+    settings: createTutorialSettings(),
     storageKey: null,
     recoveredAt: null,
   };
@@ -468,6 +471,7 @@ export default function Editor() {
   const [focusedPanel, setFocusedPanel] = useState<FocusedPanel>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMigrationDialogOpen, setIsMigrationDialogOpen] = useState(shouldShowDomainMigrationDialog);
+  const showAnalyticsConsent = useAnalyticsPreference() === null && !isMigrationDialogOpen;
   // Session-only: the sheet reopens on the tab you last used.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("story");
   const [inlineRenameRequest, setInlineRenameRequest] = useState<{ fileId: string; key: number } | null>(null);
@@ -788,6 +792,10 @@ export default function Editor() {
     deleteTarget,
     setDeleteTarget,
     handleNew,
+    isTutorialOpen,
+    hasTutorial,
+    handleOpenTutorial,
+    handleResetTutorial,
     handleOpenFromDisk,
     handleOpenRecent,
     handleOpenManagedFile,
@@ -1830,7 +1838,22 @@ export default function Editor() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const hasCommandModifier = event.metaKey || event.ctrlKey;
-      if (!hasCommandModifier || event.altKey || event.shiftKey) {
+      if (!hasCommandModifier || event.shiftKey) {
+        return;
+      }
+
+      // New project is Mod+Alt+N because browsers keep Mod+N for a new window.
+      // On macOS match the physical key, since Option+N types a dead key rather
+      // than "n". Elsewhere Ctrl+Alt doubles as AltGr (AltGr+N types "ń" on a
+      // Polish layout), so only act when the key really produced "n".
+      if (event.altKey) {
+        const isNewProjectKey = isApplePlatform()
+          ? event.code === "KeyN"
+          : event.key.toLowerCase() === "n" && !event.getModifierState("AltGraph");
+        if (isNewProjectKey) {
+          event.preventDefault();
+          handleNew();
+        }
         return;
       }
 
@@ -1844,9 +1867,6 @@ export default function Editor() {
       } else if (key === "o") {
         event.preventDefault();
         handleOpenFromDisk();
-      } else if (key === "n") {
-        event.preventDefault();
-        handleNew();
       }
     };
 
@@ -1886,6 +1906,10 @@ export default function Editor() {
         onTitleChange={handleProjectNameChange}
         onRun={handleRun}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        isTutorialOpen={isTutorialOpen}
+        hasTutorial={hasTutorial}
+        onOpenTutorial={handleOpenTutorial}
+        onResetTutorial={handleResetTutorial}
         onExportInk={exportInk}
         onExportProject={handleExportProject}
         onExportProjectZip={handleExportProjectZip}
@@ -1981,6 +2005,8 @@ export default function Editor() {
           />
         )}
       </Suspense>
+
+      {showAnalyticsConsent && <UsageStatsNotice />}
 
       <AlertDialog open={projectDeleteTarget !== null} onOpenChange={(open) => {
         if (!open) {

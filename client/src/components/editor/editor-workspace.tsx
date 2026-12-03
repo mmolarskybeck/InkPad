@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
+import { APP_SHORTCUTS } from "@/lib/app-shortcuts";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { AlertCircle, AlertTriangle, ArrowLeft, ChevronDown, Columns2, List, Plus, Redo2, RotateCcw, ScrollText, Search, Undo2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -858,27 +859,27 @@ export function EditorWorkspace({
                     <>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button type="button" variant="ghost" onClick={() => editorRef.current?.undo()} disabled={!editorControlState.canUndo} aria-label="Undo" aria-keyshortcuts={toAriaKeyShortcuts(["mod", "z"])} className="h-9 w-9 p-0 text-text-secondary hover:bg-accent hover:text-text-emphasis disabled:opacity-30">
+                          <Button type="button" variant="ghost" onClick={() => editorRef.current?.undo()} disabled={!editorControlState.canUndo} aria-label="Undo" aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.undo.keys)} className="h-9 w-9 p-0 text-text-secondary hover:bg-accent hover:text-text-emphasis disabled:opacity-30">
                             <Undo2 className="h-4 w-4" aria-hidden="true" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent side="bottom" shortcut={["mod", "z"]}>Undo</TooltipContent>
+                        <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.undo.keys}>Undo</TooltipContent>
                       </Tooltip>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button type="button" variant="ghost" onClick={() => editorRef.current?.redo()} disabled={!editorControlState.canRedo} aria-label="Redo" aria-keyshortcuts={toAriaKeyShortcuts(["mod", "shift", "z"])} className="h-9 w-9 p-0 text-text-secondary hover:bg-accent hover:text-text-emphasis disabled:opacity-30">
+                          <Button type="button" variant="ghost" onClick={() => editorRef.current?.redo()} disabled={!editorControlState.canRedo} aria-label="Redo" aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.redo.keys)} className="h-9 w-9 p-0 text-text-secondary hover:bg-accent hover:text-text-emphasis disabled:opacity-30">
                             <Redo2 className="h-4 w-4" aria-hidden="true" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent side="bottom" shortcut={["mod", "shift", "z"]}>Redo</TooltipContent>
+                        <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.redo.keys}>Redo</TooltipContent>
                       </Tooltip>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button type="button" variant="ghost" onClick={onToggleFind} aria-label={editorControlState.isFindVisible ? "Close find and replace" : "Find and replace"} aria-pressed={editorControlState.isFindVisible} aria-keyshortcuts={toAriaKeyShortcuts(["mod", "f"])} className="h-9 w-9 p-0 text-text-secondary hover:bg-accent hover:text-text-emphasis aria-pressed:bg-accent aria-pressed:text-accent-blue">
+                          <Button type="button" variant="ghost" onClick={onToggleFind} aria-label={editorControlState.isFindVisible ? "Close find and replace" : "Find and replace"} aria-pressed={editorControlState.isFindVisible} aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.find.keys)} className="h-9 w-9 p-0 text-text-secondary hover:bg-accent hover:text-text-emphasis aria-pressed:bg-accent aria-pressed:text-accent-blue">
                             <Search className="h-4 w-4" aria-hidden="true" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent side="bottom" shortcut={["mod", "f"]}>
+                        <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.find.keys}>
                           {editorControlState.isFindVisible ? "Close find and replace" : "Find and replace"}
                         </TooltipContent>
                       </Tooltip>

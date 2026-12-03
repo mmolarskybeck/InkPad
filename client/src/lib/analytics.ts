@@ -1,4 +1,5 @@
 import { track, type BeforeSendEvent } from "@vercel/analytics/react";
+import { useSyncExternalStore } from "react";
 
 export type PlatformBucket = "desktop" | "mobile" | "tablet" | "unknown";
 export type StoryLengthBucket = "0_1k" | "1k_10k" | "10k_50k" | "50k_plus" | "unknown";
@@ -26,6 +27,8 @@ export type AnalyticsMobileTab = "editor" | "preview" | "errors" | "variables" |
 export type SnapshotExpiration = "none" | "24h" | "7d" | "30d" | "unknown";
 
 export const ANALYTICS_ENABLED_STORAGE_KEY = "inkpad_analytics_enabled";
+const ANALYTICS_PREFERENCE_EVENT = "inkpad:analytics-preference-change";
+let sessionPreference: boolean | undefined;
 
 const ANALYTICS_EVENT_KEYS = {
   app_loaded: ["app_version", "platform"],
@@ -42,7 +45,6 @@ const ANALYTICS_EVENT_KEYS = {
   snapshot_created: ["story_length_bucket", "includes_title", "expiration"],
   snapshot_viewed: ["story_length_bucket"],
   privacy_settings_opened: [],
-  analytics_opt_out_changed: ["enabled"],
 } as const;
 
 export type AnalyticsEventName = keyof typeof ANALYTICS_EVENT_KEYS;
@@ -70,35 +72,48 @@ const SENSITIVE_PATH_PARTS = [
   "token",
 ] as const;
 
-function canUseBrowserStorage(): boolean {
-  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+function getAnalyticsPreference(): boolean | null {
+  if (sessionPreference !== undefined) return sessionPreference;
+  try {
+    const saved = window.localStorage.getItem(ANALYTICS_ENABLED_STORAGE_KEY);
+    if (saved === "true") return true;
+    if (saved === "false") return false;
+  } catch {
+    // Storage can be unavailable, for example in an embedded browser.
+  }
+  return null;
 }
 
 export function isAnalyticsEnabled(): boolean {
-  if (!canUseBrowserStorage()) return false;
+  return getAnalyticsPreference() === true;
+}
 
-  try {
-    return window.localStorage.getItem(ANALYTICS_ENABLED_STORAGE_KEY) !== "false";
-  } catch {
-    return false;
+function subscribeToAnalyticsPreference(onChange: () => void): () => void {
+  function onStorage(event: StorageEvent) {
+    if (event.key === ANALYTICS_ENABLED_STORAGE_KEY || event.key === null) onChange();
   }
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(ANALYTICS_PREFERENCE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(ANALYTICS_PREFERENCE_EVENT, onChange);
+  };
+}
+
+export function useAnalyticsPreference(): boolean | null {
+  return useSyncExternalStore(subscribeToAnalyticsPreference, getAnalyticsPreference);
 }
 
 export function setAnalyticsEnabled(enabled: boolean): void {
-  if (!canUseBrowserStorage()) return;
+  if (typeof window === "undefined") return;
 
   try {
-    if (enabled) {
-      window.localStorage.setItem(ANALYTICS_ENABLED_STORAGE_KEY, "true");
-      trackSafeEvent("analytics_opt_out_changed", { enabled });
-    } else {
-      trackSafeEvent("analytics_opt_out_changed", { enabled });
-      window.localStorage.setItem(ANALYTICS_ENABLED_STORAGE_KEY, "false");
-    }
-    window.dispatchEvent(new Event("inkpad:analytics-preference-change"));
+    window.localStorage.setItem(ANALYTICS_ENABLED_STORAGE_KEY, String(enabled));
+    sessionPreference = undefined;
   } catch {
-    // Ignore storage failures; analytics preferences should never break editing.
+    sessionPreference = enabled;
   }
+  window.dispatchEvent(new Event(ANALYTICS_PREFERENCE_EVENT));
 }
 
 export function getStoryLengthBucket(text?: string): StoryLengthBucket {
@@ -212,6 +227,7 @@ function sanitizeUrlForTelemetry(url: string): string | null {
 }
 
 export function sanitizeVercelAnalyticsEvent(event: BeforeSendEvent): BeforeSendEvent | null {
+  if (!isAnalyticsEnabled()) return null;
   const sanitizedUrl = sanitizeUrlForTelemetry(event.url);
   if (!sanitizedUrl) return null;
 
@@ -219,6 +235,7 @@ export function sanitizeVercelAnalyticsEvent(event: BeforeSendEvent): BeforeSend
 }
 
 export function sanitizeVercelSpeedInsightsEvent<T extends { url: string }>(event: T): T | null {
+  if (!isAnalyticsEnabled()) return null;
   const sanitizedUrl = sanitizeUrlForTelemetry(event.url);
   if (!sanitizedUrl) return null;
 

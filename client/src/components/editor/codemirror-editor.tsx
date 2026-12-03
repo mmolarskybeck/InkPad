@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { APP_SHORTCUTS } from "@/lib/app-shortcuts";
 import {
   defaultKeymap,
   history,
@@ -1140,12 +1141,12 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                   disabled={!historyState.canUndo}
                   className={EDITOR_HEADER_BUTTON_CLASSES}
                   aria-label="Undo"
-                  aria-keyshortcuts={toAriaKeyShortcuts(["mod", "z"])}
+                  aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.undo.keys)}
                 >
                   <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" shortcut={["mod", "z"]}>Undo</TooltipContent>
+              <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.undo.keys}>Undo</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1155,12 +1156,12 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                   disabled={!historyState.canRedo}
                   className={EDITOR_HEADER_BUTTON_CLASSES}
                   aria-label="Redo"
-                  aria-keyshortcuts={toAriaKeyShortcuts(["mod", "shift", "z"])}
+                  aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.redo.keys)}
                 >
                   <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" shortcut={["mod", "shift", "z"]}>Redo</TooltipContent>
+              <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.redo.keys}>Redo</TooltipContent>
             </Tooltip>
             </>
             )}
@@ -1171,12 +1172,12 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                   onClick={() => runCommand(openSearchPanel)}
                   className={EDITOR_HEADER_BUTTON_CLASSES}
                   aria-label="Find and replace"
-                  aria-keyshortcuts={toAriaKeyShortcuts(["mod", "f"])}
+                  aria-keyshortcuts={toAriaKeyShortcuts(APP_SHORTCUTS.find.keys)}
                 >
                   <Search className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" shortcut={["mod", "f"]}>Find and replace</TooltipContent>
+              <TooltipContent side="bottom" shortcut={APP_SHORTCUTS.find.keys}>Find and replace</TooltipContent>
             </Tooltip>
             {headerActions}
           </div>

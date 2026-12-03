@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { createTutorialProject, createTutorialSettings, TUTORIAL_FILE_NAME } from "@/data/tutorial-story";
 import { useFileImport, type ImportedFile } from "@/features/files/useFileImport";
 import { toast } from "sonner";
 import { FileOperations, type StoredInkDocument, type StoredStorySettings } from "@/lib/file-operations";
@@ -118,6 +119,39 @@ export function useEditorDocumentActions({
     requestGuardedAction("create a new story", createNewProject);
   }, [createNewProject, requestGuardedAction]);
 
+  const isTutorialOpen = storageKey === TUTORIAL_FILE_NAME;
+
+  /** Whether the reader has a copy of the tutorial, open or saved. */
+  const hasTutorial = useCallback(
+    () => isTutorialOpen || FileOperations.fileExists(TUTORIAL_FILE_NAME),
+    [isTutorialOpen],
+  );
+
+  const handleOpenTutorial = useCallback(() => {
+    if (isTutorialOpen) return;
+    requestGuardedAction("open the tutorial", () => {
+      const saved = FileOperations.loadFile(TUTORIAL_FILE_NAME);
+      if (saved) {
+        openStoredProject(saved);
+      } else {
+        openProject(createTutorialProject(), createTutorialSettings(), null);
+      }
+    });
+  }, [isTutorialOpen, openProject, openStoredProject, requestGuardedAction]);
+
+  /** Replaces the reader's copy of the tutorial with the original and opens it. */
+  const handleResetTutorial = useCallback(() => {
+    const reset = () => openProject(createTutorialProject(), createTutorialSettings(), TUTORIAL_FILE_NAME);
+    // Edits to the open tutorial are what the reader just chose to discard,
+    // so only guard unsaved work in some other project.
+    if (isTutorialOpen) {
+      discardRecoveryDraft();
+      reset();
+    } else {
+      requestGuardedAction("reset the tutorial", reset);
+    }
+  }, [discardRecoveryDraft, isTutorialOpen, openProject, requestGuardedAction]);
+
   const importFromDisk = useFileImport({
     onLoad: handleLoad,
     onError: (message) => toast.error("Import failed", { description: message }),
@@ -232,6 +266,10 @@ export function useEditorDocumentActions({
     deleteTarget,
     setDeleteTarget,
     handleNew,
+    isTutorialOpen,
+    hasTutorial,
+    handleOpenTutorial,
+    handleResetTutorial,
     handleOpenFromDisk,
     handleOpenRecent,
     handleOpenManagedFile,

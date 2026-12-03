@@ -6,6 +6,7 @@ import {
   getErrorCountBucket,
   getStoryLengthBucket,
   sanitizeVercelAnalyticsEvent,
+  sanitizeVercelSpeedInsightsEvent,
   setAnalyticsEnabled,
   trackExportClicked,
   trackStoryRun,
@@ -75,6 +76,7 @@ describe("analytics", () => {
   });
 
   it("sends only allowlisted, bucketed custom-event payloads", () => {
+    setAnalyticsEnabled(true);
     const storyText = "Secret story text".repeat(100);
 
     trackStoryRun({
@@ -107,17 +109,30 @@ describe("analytics", () => {
     expect(trackMock).not.toHaveBeenCalled();
   });
 
-  it("tracks opt-out changes before disabling future custom events", () => {
+  it("blocks all telemetry until consent and stops it after opting out", () => {
+    const url = "https://inkpad.test/";
+    const pageview = { type: "pageview", url } as const;
+
+    trackExportClicked({ format: "json", storyText: "hello" });
+    expect(trackMock).not.toHaveBeenCalled();
+    expect(sanitizeVercelAnalyticsEvent(pageview)).toBeNull();
+    expect(sanitizeVercelSpeedInsightsEvent({ url })).toBeNull();
+
+    setAnalyticsEnabled(true);
+    trackExportClicked({ format: "json", storyText: "hello" });
+    expect(trackMock).toHaveBeenCalledTimes(1);
+    expect(sanitizeVercelAnalyticsEvent(pageview)).toEqual(pageview);
+    expect(sanitizeVercelSpeedInsightsEvent({ url })).toEqual({ url });
+
     setAnalyticsEnabled(false);
     trackExportClicked({ format: "json", storyText: "hello" });
-
     expect(trackMock).toHaveBeenCalledTimes(1);
-    expect(trackMock).toHaveBeenCalledWith("analytics_opt_out_changed", {
-      enabled: false,
-    });
+    expect(sanitizeVercelAnalyticsEvent(pageview)).toBeNull();
+    expect(sanitizeVercelSpeedInsightsEvent({ url })).toBeNull();
   });
 
   it("strips query strings and rewrites snapshot-like share paths", () => {
+    setAnalyticsEnabled(true);
     const sanitized = sanitizeVercelAnalyticsEvent({
       type: "pageview",
       url: "https://inkpad.test/share/abc123?utm_source=newsletter#section",
@@ -130,6 +145,7 @@ describe("analytics", () => {
   });
 
   it("drops telemetry events with sensitive query params", () => {
+    setAnalyticsEnabled(true);
     expect(sanitizeVercelAnalyticsEvent({
       type: "pageview",
       url: "https://inkpad.test/?token=secret",

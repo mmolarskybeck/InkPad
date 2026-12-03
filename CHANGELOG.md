@@ -48,9 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shared story typeface setting synchronized between Settings sheet and Playable HTML export modal
 - Native support for `# theme: system` metadata across parsing, preview styling, and export
 - Export labels now distinguish the current `.ink` file from the full `.inkpad` project when multiple files exist
+- Help dialog with a short explanation of ink, where projects are saved, keyboard shortcuts (hidden on touch devices), and links to inkle's guide, the InkPad site, the privacy policy, and bug reports
+- *The Last Train*, a tutorial story that teaches ink basics through TRY comments. It opens on first run, and Help can reopen or reset it
 
 ### Changed
 
+- New project is now ⌥⌘N / Ctrl+Alt+N, because browsers keep ⌘N / Ctrl+N for a new window
+- Removed the ⌘Enter / Ctrl+Enter binding for Go to definition, which Run story always took first; use F12 or ⌘/Ctrl-click
 - Playable story ZIPs now use `index.html` as the entry page
 - The editor toolbar and file pane now adapt their controls to the available pane width
 - Routine successful background compiles stay quiet; failed edits keep the last successful preview available
@@ -83,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The bundled *Around the World in 80 Days* sample, replaced by the tutorial story
 - One-off root-level `scratch*.js` and `scratch*.cjs` compiler experiments
 - Redundant project-local Impeccable skill bundle and GitHub Copilot hook; Codex uses the global skill with a minimal project hook
 - Unused compiler fallback and syntax-check helpers

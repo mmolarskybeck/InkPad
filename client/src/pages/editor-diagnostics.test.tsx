@@ -6,6 +6,7 @@ import { Compiler } from "inkjs/full";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "@/App";
+import { setAnalyticsEnabled } from "@/lib/analytics";
 import { projectSaveSnapshot } from "@/lib/editor-project";
 import { FileOperations } from "@/lib/file-operations";
 import { compileInkScript } from "@/lib/ink-compiler";
@@ -31,6 +32,7 @@ beforeEach(async () => {
     removeEventListener() {},
   }));
   localStorage.clear();
+  setAnalyticsEnabled(false);
   localStorage.setItem("inkpad/first-edit-saved-details-seen", "1");
   FileOperations.resetForTests();
   await FileOperations.init();

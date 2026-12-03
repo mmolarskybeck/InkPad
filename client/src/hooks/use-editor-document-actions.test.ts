@@ -4,6 +4,7 @@ import { useEditorDocumentActions } from "./use-editor-document-actions";
 import { FileOperations, type StoredStorySettings } from "@/lib/file-operations";
 import { createSingleFileProject, parseInkProject } from "@/lib/ink-project";
 import type { InkProject } from "@/types/ink-project";
+import { TUTORIAL_FILE_NAME, TUTORIAL_NAME, TUTORIAL_STORY } from "@/data/tutorial-story";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -71,6 +72,79 @@ describe("useEditorDocumentActions", () => {
     FileOperations.resetForTests();
     await FileOperations.init();
     vi.clearAllMocks();
+  });
+
+  describe("tutorial", () => {
+    const tutorialProject = expect.objectContaining({
+      name: TUTORIAL_NAME,
+      entryFile: TUTORIAL_FILE_NAME,
+      files: { [TUTORIAL_FILE_NAME]: expect.objectContaining({ content: TUTORIAL_STORY }) },
+    });
+
+    it("saves unsaved work first, then opens a new copy when there is none", async () => {
+      const options = createOptions();
+      options.hasUnsavedChanges.mockReturnValue(true);
+      const { result } = renderHook(() => useEditorDocumentActions(options));
+
+      expect(result.current.hasTutorial()).toBe(false);
+      act(() => result.current.handleOpenTutorial());
+      expect(result.current.pendingAction?.label).toBe("open the tutorial");
+      expect(options.openProject).not.toHaveBeenCalled();
+
+      await act(() => result.current.handleSaveAndContinue());
+      expect(options.openProject).toHaveBeenCalledWith(
+        tutorialProject,
+        expect.objectContaining({ title: TUTORIAL_NAME, previewMode: "transcript" }),
+        null,
+      );
+    });
+
+    it("reopens the reader's saved copy instead of making another", async () => {
+      await FileOperations.saveFile(TUTORIAL_FILE_NAME, "VAR has_key = true\nMy edits.");
+      const options = createOptions();
+      const { result } = renderHook(() => useEditorDocumentActions(options));
+
+      expect(result.current.hasTutorial()).toBe(true);
+      act(() => result.current.handleOpenTutorial());
+
+      const [opened, , storageKey] = options.openProject.mock.calls[0];
+      expect(storageKey).toBe(TUTORIAL_FILE_NAME);
+      expect(opened.files[opened.entryFile].content).toBe("VAR has_key = true\nMy edits.");
+      expect(FileOperations.fileExists("the-last-train-2.ink")).toBe(false);
+    });
+
+    it("does nothing when the tutorial is already open", () => {
+      const options = createOptions(currentProject, {}, TUTORIAL_FILE_NAME);
+      const { result } = renderHook(() => useEditorDocumentActions(options));
+
+      expect(result.current.isTutorialOpen).toBe(true);
+      act(() => result.current.handleOpenTutorial());
+      expect(options.openProject).not.toHaveBeenCalled();
+      expect(result.current.pendingAction).toBeNull();
+    });
+
+    it("resets the open tutorial without asking to save the edits being discarded", () => {
+      const options = createOptions(currentProject, {}, TUTORIAL_FILE_NAME);
+      options.hasUnsavedChanges.mockReturnValue(true);
+      const { result } = renderHook(() => useEditorDocumentActions(options));
+
+      act(() => result.current.handleResetTutorial());
+      expect(result.current.pendingAction).toBeNull();
+      expect(options.discardRecoveryDraft).toHaveBeenCalled();
+      expect(options.openProject).toHaveBeenCalledWith(tutorialProject, expect.anything(), TUTORIAL_FILE_NAME);
+    });
+
+    it("guards unsaved work in another project before resetting the tutorial", async () => {
+      await FileOperations.saveFile(TUTORIAL_FILE_NAME, "My edits.");
+      const options = createOptions();
+      options.hasUnsavedChanges.mockReturnValue(true);
+      const { result } = renderHook(() => useEditorDocumentActions(options));
+
+      act(() => result.current.handleResetTutorial());
+      expect(result.current.pendingAction?.label).toBe("reset the tutorial");
+      await act(() => result.current.handleSaveAndContinue());
+      expect(options.openProject).toHaveBeenCalledWith(tutorialProject, expect.anything(), TUTORIAL_FILE_NAME);
+    });
   });
 
   it("opens stored InkPad project saves through the project loader instead of as raw JSON", async () => {

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
+import { setAnalyticsEnabled } from "@/lib/analytics";
 import { FileOperations } from "@/lib/file-operations";
 import { projectSaveSnapshot } from "@/lib/editor-project";
 import { createSingleFileProject, parseInkProject } from "@/lib/ink-project";
@@ -64,6 +65,7 @@ it("keeps the newest recovery draft until both toolbar saves have finished", asy
   });
 
   const user = userEvent.setup();
+  setAnalyticsEnabled(false);
   render(<App />);
   const editor = await screen.findByRole("textbox", { name: "Ink source" });
   const save = async () => {

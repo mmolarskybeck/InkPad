@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HtmlExportFont } from "@/features/export/html-export-options";
+import { APP_SHORTCUTS } from "@/lib/app-shortcuts";
+import { INK_GUIDE_URL } from "@/lib/links";
 import {
   ArrowDown,
   ArrowLeft,
@@ -23,7 +25,7 @@ import type { PreviewThemePreference } from "@/types/user-preferences";
 import { formatShortcut, toAriaKeyShortcuts } from "@/lib/keyboard-shortcuts";
 import type { ReplayFailure } from "@/lib/choice-replay";
 
-const RUN_SHORTCUT = ["mod", "enter"] as const;
+const RUN_SHORTCUT = APP_SHORTCUTS.run.keys;
 
 const CHOICE_CONFIRMATION_DELAY = 160;
 const FOLLOW_BOTTOM_THRESHOLD = 96;
@@ -429,13 +431,13 @@ export function StoryPreview({
 
               <div className="mt-4 flex w-full max-w-[260px] flex-col items-center border-t border-border-color pt-3">
                 <a 
-                  href="https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md" 
+                  href={INK_GUIDE_URL} 
                   target="_blank" 
                   rel="noreferrer" 
                   className="group inline-flex min-h-10 items-center gap-2 rounded-md text-[0.875rem] font-medium text-text-secondary transition-colors hover:text-text-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue"
                 >
                   <BookOpen className="h-3.5 w-3.5 transition-colors group-hover:text-accent-blue" />
-                  New to ink? Read the tutorial
+                  New to ink? Read inkle's guide
                 </a>
                 {onOpenStorageDetails && (
                   <button
