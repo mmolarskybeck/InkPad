@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HelpDialog, TOUCH_DEVICE_QUERY } from "./help-dialog";
 import { HELP_SHORTCUTS } from "@/lib/app-shortcuts";
 import { formatShortcutKey, setApplePlatformForTests } from "@/lib/keyboard-shortcuts";
-import { BUG_REPORT_URL, PRIVACY_URL } from "@/lib/links";
+import { BUG_REPORT_URL, INK_URL, INKLE_URL, LANDING_URL, PRIVACY_URL } from "@/lib/links";
 
 function stubTouchDevice(isTouch: boolean) {
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -64,6 +64,11 @@ describe("HelpDialog", () => {
     stubTouchDevice(false);
     renderHelp();
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/ink is a scripting language/);
+    for (const [name, href] of [["ink", INK_URL], ["inkle", INKLE_URL], ["InkPad", LANDING_URL]]) {
+      const link = screen.getByRole("link", { name });
+      expect(link).toHaveAttribute("href", href);
+      expect(link).toHaveAttribute("target", "_blank");
+    }
     expect(screen.getByText(/saved in this browser, on this device/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Privacy/ })).toHaveAttribute("href", PRIVACY_URL);
     expect(screen.getByRole("link", { name: /Report a problem/ })).toHaveAttribute("href", BUG_REPORT_URL);

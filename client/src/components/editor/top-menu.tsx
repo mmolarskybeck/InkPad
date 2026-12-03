@@ -503,22 +503,25 @@ export function TopMenu({
             </TooltipTrigger>
             <TooltipContent side="bottom">Settings</TooltipContent>
           </Tooltip>
-          <ToolbarTooltip enabled label="Help">
-            <ToolbarActionButton
-              ref={desktopHelpRef}
-              icon={CircleHelp}
-              label="Help"
-              showLabel={false}
-              aria-haspopup="dialog"
-              onClick={() => setIsHelpOpen(true)}
-            />
-          </ToolbarTooltip>
         </div>
         )}
       </div>
 
       {hasDesktopToolbar && (
       <div className="flex shrink-0 items-center gap-2">
+        <ToolbarTooltip enabled label="Help">
+          <ToolbarActionButton
+            ref={desktopHelpRef}
+            icon={CircleHelp}
+            label="Help"
+            showLabel={false}
+            className="h-11 w-11 shrink-0"
+            aria-haspopup="dialog"
+            onClick={() => setIsHelpOpen(true)}
+          />
+        </ToolbarTooltip>
+        <div aria-hidden="true" className="h-4 w-px bg-border-color" />
+
         {showLabels ? (
           <Select onValueChange={handleKnotNavigation} disabled={!hasKnots}>
             <SelectTrigger
@@ -815,7 +818,7 @@ export function TopMenu({
                     onClick={() => {
                       openingHelpFromMenu.current = true;
                     }}
-                    className="justify-start gap-2"
+                    className="h-11 justify-start gap-2"
                   >
                     <CircleHelp className="h-4 w-4" aria-hidden="true" />
                     Help

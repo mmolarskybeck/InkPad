@@ -11,7 +11,7 @@ import {
 import { Shortcut } from "@/components/ui/kbd";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { HELP_SHORTCUTS } from "@/lib/app-shortcuts";
-import { BUG_REPORT_URL, INK_GUIDE_URL, LANDING_URL, PRIVACY_URL } from "@/lib/links";
+import { BUG_REPORT_URL, INK_GUIDE_URL, INK_URL, INKLE_URL, LANDING_URL, PRIVACY_URL } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { TUTORIAL_NAME } from "@/data/tutorial-story";
 
@@ -29,13 +29,29 @@ interface HelpDialogProps {
 }
 
 const linkClassName =
-  "inline-flex items-center gap-1.5 rounded-sm text-accent-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue";
+  "rounded-sm text-accent-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue";
 
-function ExternalTextLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+function ExternalTextLink({
+  href,
+  children,
+  className,
+  inline = false,
+}: {
+  href: string;
+  children: ReactNode;
+  className?: string;
+  inline?: boolean;
+}) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className={cn(linkClassName, "min-h-9", className)}>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-description={inline ? "Opens in a new tab" : undefined}
+      className={cn(linkClassName, inline ? "underline" : "inline-flex min-h-9 items-center gap-1.5", className)}
+    >
       {children}
-      <span className="sr-only"> (opens in a new tab)</span>
+      {!inline && <span className="sr-only"> (opens in a new tab)</span>}
     </a>
   );
 }
@@ -101,9 +117,12 @@ export function HelpDialog({
 
         <div className="overflow-y-auto overscroll-contain px-4 sm:px-6">
           <DialogDescription className="max-w-prose py-4 text-text-secondary sm:leading-relaxed">
-            ink is a scripting language for interactive stories, made by inkle. You write plain prose and mark
-            choices, branches, and variables with a few symbols. InkPad is an independent editor for writing and
-            playing ink in your browser.
+            <ExternalTextLink href={INK_URL} inline>ink</ExternalTextLink>
+            {" is a scripting language for interactive stories, made by "}
+            <ExternalTextLink href={INKLE_URL} inline>inkle</ExternalTextLink>
+            {". You write plain prose and mark choices, branches, and variables with a few symbols. "}
+            <ExternalTextLink href={LANDING_URL} inline>InkPad</ExternalTextLink>
+            {" is an independent editor for writing and playing ink in your browser."}
           </DialogDescription>
 
           <div className={`grid gap-4 border-t border-border-color py-4 ${

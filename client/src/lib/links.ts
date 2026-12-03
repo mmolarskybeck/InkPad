@@ -4,4 +4,6 @@ export const BUG_REPORT_URL = `${GITHUB_URL}/issues/new?template=bug_report.md`;
 export const NOTICES_URL = `${GITHUB_URL}/blob/main/THIRD_PARTY_NOTICES.md`;
 export const LANDING_URL = "https://moretta.dev/inkpad";
 export const PRIVACY_URL = "https://moretta.dev/inkpad/privacy/";
+export const INKLE_URL = "https://www.inklestudios.com/";
+export const INK_URL = `${INKLE_URL}ink/`;
 export const INK_GUIDE_URL = "https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md";
